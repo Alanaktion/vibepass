@@ -67,12 +67,48 @@ async function enroll(
   const prf = credential.getClientExtensionResults().prf;
   if (prf?.enabled === false) {
     await forget(credentialId, rpId);
-    throw new Error(
-      'The passkey was saved somewhere that can’t unlock Vibepass. Try again and save it to iCloud Keychain (Passwords) or Google Password Manager.',
-    );
+    throw new Error(noPrfAdvice(storeOf(credential)));
   }
   const first = prf?.results?.first;
   return { credentialId, prf: first ? bytes(first) : await evaluate(credentialId, salt, rpId) };
+}
+
+/** Passkey stores by AAGUID, to say where the browser put the passkey. */
+const STORES: Record<string, string> = {
+  'adce0002-35bc-c60a-648b-0b25f1f05503': 'chrome-profile',
+  'fbfc3007-154e-4ecc-8c0b-6e020557d7bd': 'icloud',
+  'dd4ec289-e01d-41c9-bb89-70fa845d4bf2': 'icloud',
+  'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4': 'gpm',
+  '08987058-cadc-4b81-b6e1-30de50dcbe96': 'windows-hello',
+  '9ddd1817-af5a-4672-a2b9-3e3dd95000a9': 'windows-hello',
+  '6028b017-b1d4-4c02-b4b3-afcdafc96bb2': 'windows-hello',
+};
+
+function storeOf(credential: PublicKeyCredential): string | undefined {
+  try {
+    const response = credential.response as AuthenticatorAttestationResponse;
+    const data = new Uint8Array(response.getAuthenticatorData());
+    const hex = [...data.slice(37, 53)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const aaguid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    return STORES[aaguid];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Say where the passkey went and how to get it somewhere that does PRF. */
+function noPrfAdvice(store: string | undefined): string {
+  const mac = /mac/i.test(navigator.platform);
+  const where =
+    store === 'chrome-profile'
+      ? 'Chrome saved the passkey in its built-in store on this computer, which can’t unlock Vibepass.'
+      : store === 'windows-hello'
+        ? 'Windows Hello on this computer can’t unlock Vibepass yet (it needs the February 2026 Windows update).'
+        : 'The passkey was saved somewhere that can’t unlock Vibepass.';
+  const fix = mac
+    ? ' In Chrome, open chrome://password-manager/settings and turn on “Use passkeys across your Apple devices” (iCloud Keychain must be on in System Settings), then try again. Or press Cancel on the Touch ID prompt and choose iCloud Keychain.'
+    : ' Try again and save it to Google Password Manager.';
+  return where + fix;
 }
 
 /** Ask the password manager to delete a passkey we can't use (Chrome 132+, best effort). */
