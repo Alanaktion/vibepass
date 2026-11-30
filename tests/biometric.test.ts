@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import browser from 'webextension-polyfill';
 import { createHandlers } from '../src/background/handlers';
-import type { BiometricRequest, BiometricResult } from '../src/background/biometric';
+import {
+  unlockRpId,
+  type BiometricRequest,
+  type BiometricResult,
+} from '../src/background/biometric';
 import { VaultService } from '../src/background/service';
 import { toBase64 } from '../src/crypto';
 import { createSearchIndex } from '../src/search';
@@ -76,6 +81,7 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
       vault,
       search,
       service,
+      unlockRpId: () => Promise.resolve('vault.example.com'),
       biometric: async (request, finish) => {
         requests.push(request);
         const result: BiometricResult = { credentialId: CREDENTIAL, prf: PRF };
@@ -85,14 +91,33 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
     const sender = {};
     const enrolled = await handlers['biometric:enroll'](undefined, sender);
     expect(enrolled.biometric).toBe(true);
-    expect(requests[0]).toMatchObject({ mode: 'enroll' });
+    expect(requests[0]).toMatchObject({ mode: 'enroll', rpId: 'vault.example.com' });
     await service.lock();
     const unlocked = await handlers['biometric:unlock'](undefined, sender);
     expect(unlocked.state).toBe('unlocked');
     expect(requests[1]).toEqual({
       mode: 'unlock',
       credentialId: CREDENTIAL,
+      rpId: 'vault.example.com',
       salt: (requests[0] as { salt: string }).salt,
     });
+  });
+
+  it('makes the passkey for the server’s domain when Vibepass may use it', async () => {
+    const contains = vi.mocked(browser.permissions.contains);
+    contains.mockResolvedValue(true);
+    try {
+      expect(await unlockRpId('https://vault.example.com/')).toBe('vault.example.com');
+      expect(await unlockRpId('http://localhost:8000')).toBe('localhost');
+      expect(contains).toHaveBeenCalledWith({ origins: ['https://vault.example.com/*'] });
+      // IP addresses and bare host names can't be relying parties.
+      expect(await unlockRpId('https://192.168.1.5/')).toBeUndefined();
+      expect(await unlockRpId('http://[::1]:8000/')).toBeUndefined();
+      expect(await unlockRpId('https://nas/')).toBeUndefined();
+      contains.mockResolvedValue(false);
+      expect(await unlockRpId('https://vault.example.com/')).toBeUndefined();
+    } finally {
+      contains.mockResolvedValue(false);
+    }
   });
 });

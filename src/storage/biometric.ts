@@ -10,6 +10,8 @@ export interface BiometricRecord {
   userId: string;
   /** The platform passkey's credential id, base64. */
   credentialId: string;
+  /** The passkey's relying party (the vault server's host), or none for the extension origin. */
+  rpId?: string;
   /** The PRF input, base64. Random per setup. */
   salt: string;
   /** The user key, wrapped with the PRF-derived key. */

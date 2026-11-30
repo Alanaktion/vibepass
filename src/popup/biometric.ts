@@ -16,14 +16,14 @@ function platformLabel(): string {
 }
 
 /**
- * Needs a platform authenticator that does the WebAuthn PRF extension, from an extension page.
- * Firefox doesn't yet let an extension use its own origin for WebAuthn (bug 1693562), so it's
- * off there until that ships.
+ * Needs a platform authenticator that does the WebAuthn PRF extension. The passkey is made for
+ * the vault server's domain (see unlockRpId); Firefox 150+ allows that from an extension, and
+ * the worker explains when the server has no domain name.
  */
 export async function biometricSupport(): Promise<BiometricSupport> {
   const label = platformLabel();
   const no = { available: false, label };
-  if (__BROWSER__ === 'firefox' || typeof PublicKeyCredential === 'undefined') return no;
+  if (typeof PublicKeyCredential === 'undefined') return no;
   try {
     if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return no;
     if (typeof PublicKeyCredential.getClientCapabilities === 'function') {

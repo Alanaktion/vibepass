@@ -68,12 +68,15 @@ autofill, and a calm item view. Nothing to migrate.
   the browser restarts" can be turned off. Five wrong PINs in a row turn PIN unlock off until
   the next master password unlock, which turns it back on without asking for the PIN again.
   Optionally, the PIN also answers items with master password re-prompt.
-- **Touch ID and Windows Hello (Chrome and Edge):** Settings, "Unlock with Touch ID". Vibepass
-  makes a passkey on your device for its own extension (not a website) and uses its PRF output to
-  unlock, so it works without Bitwarden's desktop app. Unlocking opens a small window for the
-  browser's prompt. Needs macOS 15 or later, or Windows 11 with the February 2026 update.
-  Not offered in Firefox yet: it doesn't let extensions make passkeys for themselves
-  ([bug 1693562](https://bugzilla.mozilla.org/show_bug.cgi?id=1693562)).
+- **Touch ID and Windows Hello:** Settings, "Unlock with Touch ID". Vibepass saves a passkey
+  named "Vibepass unlock" for your vault server's domain, in iCloud Keychain (Passwords) or Google
+  Password Manager, and uses its PRF output to unlock, so it works without Bitwarden's desktop
+  app. Unlocking opens a small window for the browser's prompt. Needs Chrome or Edge 122+ or
+  Firefox 150+, and macOS 15 or later, or Windows 11 with the February 2026 update. A server
+  reached by IP address has no domain for the passkey: Chrome then uses the extension's own
+  origin, which on macOS only Chrome's built-in profile store accepts, and that store can't
+  unlock Vibepass; Firefox can't do it at all. The passkey shows in your password manager and
+  may be offered by the web vault's "Log in with passkey", where it won't work.
 - **Passkeys:** when a site asks to sign in with a passkey and your vault has one for it
   (saved by Vibepass or any Bitwarden client), Vibepass shows its own prompt: pick the passkey,
   or choose "Use another device or security key" to get the browser's usual sheet. With editing

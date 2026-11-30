@@ -8,7 +8,7 @@ import type { Handlers } from './router';
 import type { VaultService } from './service';
 import type { createAutofill } from './autofill';
 import type { createPasskeys } from './passkeys';
-import type { askBiometric } from './biometric';
+import { unlockRpId, type askBiometric } from './biometric';
 import { toBase64 } from '../crypto';
 
 export interface BackgroundContext {
@@ -26,6 +26,8 @@ export interface BackgroundContext {
   openPopup?: () => Promise<void>;
   /** Run Touch ID or Windows Hello in an extension window (Chrome and Edge only). */
   biometric?: typeof askBiometric;
+  /** Picks the unlock passkey's relying party (tests replace the permission check). */
+  unlockRpId?: typeof unlockRpId;
   now?: () => number;
 }
 
@@ -72,9 +74,19 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'biometric:enroll': async () => {
       const ask = need(ctx.biometric, 'Biometric unlock');
       const salt = toBase64(crypto.getRandomValues(new Uint8Array(32)));
-      await ask({ mode: 'enroll', salt }, async ({ credentialId, prf }) => {
-        await service.enrollBiometric(credentialId, salt, prf);
-      });
+      const serverUrl = service.serverUrl;
+      const rpId = serverUrl ? await (ctx.unlockRpId ?? unlockRpId)(serverUrl) : undefined;
+      if (!rpId && __BROWSER__ === 'firefox') {
+        throw new Error(
+          'Firefox can use Touch ID only when your server has a domain name, not an IP address.',
+        );
+      }
+      await ask(
+        { mode: 'enroll', salt, ...(rpId === undefined ? {} : { rpId }) },
+        async ({ credentialId, prf }) => {
+          await service.enrollBiometric(credentialId, salt, prf, rpId);
+        },
+      );
       // The popup closed when the window took focus; bring it back to show the result.
       void ctx.openPopup?.().catch(() => undefined);
       return service.status();

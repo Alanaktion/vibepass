@@ -7,7 +7,32 @@ import browser, { type Runtime } from '../shared/browser';
 
 /** What the window should do: make a new platform passkey, or use the saved one. */
 export type BiometricRequest =
-  { mode: 'enroll'; salt: string } | { mode: 'unlock'; salt: string; credentialId: string };
+  | { mode: 'enroll'; salt: string; rpId?: string }
+  | { mode: 'unlock'; salt: string; credentialId: string; rpId?: string };
+
+/**
+ * The relying party for the unlock passkey: the vault server's host name, when Vibepass has
+ * host permission for it (Chrome 122+ and Firefox 150+ let extensions use those). A passkey for
+ * a real domain can live in iCloud Keychain or Google Password Manager, which do PRF; a passkey
+ * for the extension's own origin lands in Chrome's profile authenticator on macOS, which
+ * doesn't. IP addresses can't be relying parties, so those servers get no RP id (extension
+ * origin, Chrome only).
+ */
+export async function unlockRpId(serverUrl: string): Promise<string | undefined> {
+  let url: URL;
+  try {
+    url = new URL(serverUrl);
+  } catch {
+    return undefined;
+  }
+  const host = url.hostname;
+  const ip = /^\d+(\.\d+){3}$/.test(host) || host.includes(':') || host.startsWith('[');
+  if (ip || (!host.includes('.') && host !== 'localhost')) return undefined;
+  const granted = await browser.permissions
+    .contains({ origins: [`${url.origin}/*`] })
+    .catch(() => false);
+  return granted ? host : undefined;
+}
 
 /** The window's answer. `prf` is the 32-byte PRF output, base64; it lives only in this message. */
 export interface BiometricResult {

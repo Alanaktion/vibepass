@@ -24,6 +24,11 @@ if (!serverUrl || !email || !password) {
   console.error('Set VIBEPASS_TEST_PASSWORD and run: biometric-check.mjs <serverUrl> <email>');
   process.exit(2);
 }
+// A server with a domain name (localhost counts) gets passkeys for that domain; an IP address
+// falls back to the extension's own origin.
+const serverHost = new URL(serverUrl).hostname;
+const domainServer =
+  serverHost === 'localhost' || /[a-z]/i.test(serverHost.replace(/^\[.*\]$/, ''));
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const results = /** @type {[string, boolean][]} */ ([]);
 const check = (/** @type {string} */ name, /** @type {boolean} */ ok) => {
@@ -45,6 +50,7 @@ const context = await chromium.launchPersistentContext(await mkdtemp(join(tmpdir
 let [worker] = context.serviceWorkers();
 worker ??= await context.waitForEvent('serviceworker');
 const extId = new URL(worker.url()).host;
+const expectedRpId = domainServer ? serverHost : `chrome-extension://${extId}`;
 const popup = await context.newPage();
 await popup.setViewportSize({ width: 360, height: 600 });
 await popup.goto(`chrome-extension://${extId}/popup/index.html`);
@@ -123,8 +129,8 @@ try {
   const credentials = first.added;
   check('setup turns biometric unlock on', enrolled?.biometric === true);
   check(
-    'the passkey belongs to the extension origin',
-    credentials[0]?.rpId === `chrome-extension://${extId}`,
+    `the passkey is for ${domainServer ? 'the server domain' : 'the extension origin'}`,
+    credentials[0]?.rpId === expectedRpId,
   );
   check('status reports biometric unlock', (await send('vault:status')).biometric === true);
 

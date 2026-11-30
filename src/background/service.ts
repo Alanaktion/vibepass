@@ -347,14 +347,29 @@ export class VaultService {
   // --- Biometric unlock -------------------------------------------------------------------
 
   /** What the biometric window needs to unlock: the saved passkey and its PRF input. */
-  async biometricRequest(): Promise<{ credentialId: string; salt: string } | null> {
+  async biometricRequest(): Promise<{ credentialId: string; salt: string; rpId?: string } | null> {
     await this.ready;
     const record = this.biometric;
-    return record ? { credentialId: record.credentialId, salt: record.salt } : null;
+    if (!record) return null;
+    return {
+      credentialId: record.credentialId,
+      salt: record.salt,
+      ...(record.rpId === undefined ? {} : { rpId: record.rpId }),
+    };
+  }
+
+  /** The vault server's URL, for picking the unlock passkey's relying party. */
+  get serverUrl(): string | null {
+    return this.vault.currentAccount?.serverUrl ?? null;
   }
 
   /** Save the user key wrapped with the new platform passkey's PRF output. */
-  async enrollBiometric(credentialId: string, salt: string, prf: string): Promise<VaultStatus> {
+  async enrollBiometric(
+    credentialId: string,
+    salt: string,
+    prf: string,
+    rpId?: string,
+  ): Promise<VaultStatus> {
     await this.ready;
     const account = this.vault.currentAccount;
     const userKey = this.vault.key;
@@ -366,6 +381,7 @@ export class VaultService {
       const record: BiometricRecord = {
         userId: account.userId,
         credentialId,
+        ...(rpId === undefined ? {} : { rpId }),
         salt,
         protectedUserKey: await wrapKey(userKey, wrapping),
         check: await encryptString(BIOMETRIC_CHECK, userKey),

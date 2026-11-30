@@ -167,7 +167,7 @@ These are not style preferences. A change that breaks one is a bug.
   user chose PIN unlock across restarts. Every PIN attempt is counted before the KDF runs, and
   after five wrong ones the PIN-wrapped key is deleted until the master password is entered.
 - Biometric unlock: WebAuthn runs only in Vibepass's own extension window, never the popup or a
-  page; the PRF output goes from that window to the worker over a port only it can open
+  page, with the vault server's host as RP id when it has one (ADR 0005); the PRF output goes from that window to the worker over a port only it can open
   (`src/background/biometric.ts`) and is never stored.
 - Passkeys: the page script holds no secrets and only relays; the worker takes the origin from
   the message sender, checks the RP id against it, and signs. Private keys never leave the

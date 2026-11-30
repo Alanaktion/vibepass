@@ -1,6 +1,6 @@
 # ADR 0005: PIN unlock now, biometric unlock later
 
-Date: 2026-11-28. Status: accepted. PIN built; biometrics built for Chrome and Edge.
+Date: 2026-11-28. Status: accepted. PIN built; biometrics built (revised 2026-11-30, below).
 
 ## Context
 
@@ -74,3 +74,24 @@ Built for Chrome and Edge; hidden on Firefox until bug 1693562 ships.
 - Not yet: biometrics answering re-prompt; checking on a real Mac and Windows machine (the live
   check uses Chrome's virtual authenticator, which can't copy a passkey's PRF secret, so a full
   unlock with the right output is covered by unit tests).
+
+## Revision (2026-11-30): the passkey is for the server's domain
+
+Alan's first try on a Mac in Chrome failed with "no PRF support" after the Touch ID prompt.
+For an extension origin, Chrome on macOS stores the passkey in its own profile authenticator,
+which Chromium's WebAuthn lead confirmed doesn't support PRF (blink-dev, "Intent to Ship:
+WebAuthn PRF extension", August 2024); iCloud Keychain and Google Password Manager do.
+
+So the window now makes the passkey for the vault server's host name, when Vibepass holds host
+permission for it (it always does after setup): Chrome 122+ and Firefox 150+ let extensions
+use such RP ids. That passkey can live in iCloud Keychain or Google Password Manager, and it
+also makes Firefox work. Servers reached by IP address keep the extension origin (Chrome only,
+and not on macOS in practice). If an authenticator still reports no PRF, the window asks the
+password manager to drop the useless passkey (`signalUnknownCredential`) and says where to
+save it instead.
+
+Trade-off: a page on the vault server's domain (the web vault, or an attacker who controls
+it) can ask for this passkey too. It still needs the user's fingerprint or face, and the PRF
+output it would get is useless without the random salt and wrapped key, which live only in the
+extension's storage. The web vault's "Log in with passkey" may list it, and it won't work there.
+`scripts/dev/biometric-check.mjs` checks both cases (localhost and 127.0.0.1).

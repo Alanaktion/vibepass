@@ -17,9 +17,14 @@ function random(length: number): Uint8Array<ArrayBuffer> {
 }
 
 /** Ask the saved platform passkey for its PRF output. */
-async function evaluate(credentialId: Uint8Array, salt: Uint8Array): Promise<Uint8Array> {
+async function evaluate(
+  credentialId: Uint8Array,
+  salt: Uint8Array,
+  rpId: string | undefined,
+): Promise<Uint8Array> {
   const credential = (await navigator.credentials.get({
     publicKey: {
+      ...(rpId === undefined ? {} : { rpId }),
       challenge: random(32),
       allowCredentials: [{ type: 'public-key', id: credentialId as Uint8Array<ArrayBuffer> }],
       userVerification: 'required',
@@ -33,11 +38,15 @@ async function evaluate(credentialId: Uint8Array, salt: Uint8Array): Promise<Uin
 }
 
 /** Make a platform passkey for Vibepass, then get its PRF output (from create, or one more ask). */
-async function enroll(salt: Uint8Array): Promise<{ credentialId: Uint8Array; prf: Uint8Array }> {
+async function enroll(
+  salt: Uint8Array,
+  rpId: string | undefined,
+): Promise<{ credentialId: Uint8Array; prf: Uint8Array }> {
   const credential = (await navigator.credentials.create({
     publicKey: {
-      // No RP id: the browser uses the extension's own origin, which no website can claim.
-      rp: { name: 'Vibepass' },
+      // The vault server's host when Vibepass may use it (see unlockRpId), so the passkey can
+      // live in iCloud Keychain or Google Password Manager; otherwise the extension's origin.
+      rp: { name: 'Vibepass', ...(rpId === undefined ? {} : { id: rpId }) },
       user: { id: random(16), name: 'Vibepass unlock', displayName: 'Vibepass unlock' },
       challenge: random(32),
       pubKeyCredParams: [
@@ -57,10 +66,25 @@ async function enroll(salt: Uint8Array): Promise<{ credentialId: Uint8Array; prf
   const credentialId = new Uint8Array(credential.rawId);
   const prf = credential.getClientExtensionResults().prf;
   if (prf?.enabled === false) {
-    throw new Error('This device can’t unlock Vibepass this way (no PRF support).');
+    await forget(credentialId, rpId);
+    throw new Error(
+      'The passkey was saved somewhere that can’t unlock Vibepass. Try again and save it to iCloud Keychain (Passwords) or Google Password Manager.',
+    );
   }
   const first = prf?.results?.first;
-  return { credentialId, prf: first ? bytes(first) : await evaluate(credentialId, salt) };
+  return { credentialId, prf: first ? bytes(first) : await evaluate(credentialId, salt, rpId) };
+}
+
+/** Ask the password manager to delete a passkey we can't use (Chrome 132+, best effort). */
+async function forget(credentialId: Uint8Array, rpId: string | undefined): Promise<void> {
+  const signal = (
+    PublicKeyCredential as unknown as {
+      signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void>;
+    }
+  ).signalUnknownCredential;
+  if (!rpId || !signal) return;
+  const id = toBase64(credentialId).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  await signal.call(PublicKeyCredential, { rpId, credentialId: id }).catch(() => undefined);
 }
 
 function failure(error: unknown): string {
@@ -85,10 +109,10 @@ export function BiometricWindow({ id }: { id: string }) {
       const salt = fromBase64(req.salt);
       const result =
         req.mode === 'enroll'
-          ? await enroll(salt)
+          ? await enroll(salt, req.rpId)
           : {
               credentialId: fromBase64(req.credentialId),
-              prf: await evaluate(fromBase64(req.credentialId), salt),
+              prf: await evaluate(fromBase64(req.credentialId), salt, req.rpId),
             };
       portRef.current?.postMessage({
         credentialId: toBase64(result.credentialId),
