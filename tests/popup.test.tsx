@@ -110,12 +110,57 @@ describe('popup', () => {
       value: { writeText: vi.fn(() => Promise.resolve()) },
     });
     window.close = vi.fn();
+    void browser.storage.session.remove('setupDraft');
+    vi.mocked(browser.permissions.request).mockClear();
+    vi.mocked(browser.permissions.contains).mockImplementation(() => Promise.resolve(false));
   });
 
   it('shows setup when logged out', async () => {
     backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
     render(<App />);
     expect(await screen.findByLabelText('Server URL')).toBeTruthy();
+  });
+
+  it('asks for server access before the email and master password', async () => {
+    backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
+    render(<App />);
+    fireEvent.input(await screen.findByLabelText('Server URL'), {
+      target: { value: 'https://vault.example.com/' },
+    });
+    expect(screen.queryByLabelText('Master password')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Master password')).toBeTruthy();
+    expect(browser.permissions.request).toHaveBeenCalledWith({
+      origins: ['https://vault.example.com/*'],
+    });
+    expect(screen.getByText('https://vault.example.com')).toBeTruthy();
+  });
+
+  it('stays on the server step when access is refused', async () => {
+    backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
+    vi.mocked(browser.permissions.request).mockResolvedValueOnce(false);
+    render(<App />);
+    fireEvent.input(await screen.findByLabelText('Server URL'), {
+      target: { value: 'https://vault.example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByLabelText('Server URL')).toBeTruthy();
+  });
+
+  it('reopens on the credentials step after the permission prompt closed the popup', async () => {
+    backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
+    await browser.storage.session.set({
+      setupDraft: { serverUrl: 'https://vault.example.com', email: 'me@example.com' },
+    });
+    vi.mocked(browser.permissions.contains).mockResolvedValue(true);
+    render(<App />);
+    expect(await screen.findByLabelText('Master password')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Email').value).toBe('me@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Change server' }));
+    expect((await screen.findByLabelText<HTMLInputElement>('Server URL')).value).toBe(
+      'https://vault.example.com',
+    );
   });
 
   it('shows the lock screen when locked', async () => {
@@ -421,7 +466,8 @@ describe('popup', () => {
     fireEvent.input(await screen.findByLabelText('Server URL'), {
       target: { value: 'https://vault.example.com' },
     });
-    fireEvent.input(screen.getByLabelText('Email'), { target: { value: 'me@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.input(await screen.findByLabelText('Email'), { target: { value: 'me@example.com' } });
     fireEvent.input(screen.getByLabelText('Master password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByText('Log in'));
     expect(await screen.findByText('Two-step login')).toBeTruthy();
