@@ -4,6 +4,7 @@
  * to do over a port only that window can open, and gets back the passkey's PRF output.
  */
 import browser, { type Runtime } from '../shared/browser';
+import { log } from '../shared/log';
 
 /**
  * What the window should do: make a new platform passkey, use the saved one for its PRF output,
@@ -177,14 +178,31 @@ export async function askBiometric(
         port.onDisconnect.addListener(cancel);
         port.postMessage({ request });
         port.onMessage.addListener((message: unknown) => {
-          if (!isResult(message)) return;
-          finish(message).then(resolve, (error: unknown) => {
-            if (!finished) {
-              port.postMessage({
-                error: error instanceof Error ? error.message : 'That didn’t work. Try again.',
-              });
-            }
-          });
+          // The window pings while the browser's prompt is up, so Chrome keeps this worker
+          // (and this request) alive however long Touch ID takes.
+          if (message === 'ping') return;
+          if (!isResult(message)) {
+            log.warn('biometric window sent an unexpected answer');
+            return;
+          }
+          finish(message).then(
+            () => {
+              try {
+                port.postMessage({ done: true });
+              } catch {
+                // The window is already gone.
+              }
+              resolve();
+            },
+            (error: unknown) => {
+              log.warn('biometric answer not accepted');
+              if (!finished) {
+                port.postMessage({
+                  error: error instanceof Error ? error.message : 'That didn’t work. Try again.',
+                });
+              }
+            },
+          );
         });
       };
       browser.runtime.onConnect.addListener(listener);

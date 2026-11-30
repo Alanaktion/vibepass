@@ -188,14 +188,21 @@ export function BiometricWindow({ id }: { id: string }) {
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState('');
   const portRef = useRef<Runtime.Port | null>(null);
+  const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const disconnectedRef = useRef(false);
   // The port listener is set up once; it calls the latest run().
   const runRef = useRef<(req: BiometricRequest) => Promise<void>>(() => Promise.resolve());
 
   /** The worker closes this window when it's done; if it doesn't answer, let the user retry. */
   function waitForWorker() {
     setFinishing(true);
-    setTimeout(() => {
-      setError('Vibepass didn’t finish. Try again.');
+    clearTimeout(watchdogRef.current);
+    watchdogRef.current = setTimeout(() => {
+      setError(
+        disconnectedRef.current
+          ? 'Vibepass restarted in the background. Close this window and try again.'
+          : 'Vibepass didn’t finish. Try again.',
+      );
       setBusy(false);
       setFinishing(false);
     }, 20_000);
@@ -252,22 +259,41 @@ export function BiometricWindow({ id }: { id: string }) {
       setLabel(s.label);
     });
     const connection = browser.runtime.connect({ name: id });
+    // Chrome stops a worker that hears nothing for 30 seconds, which would drop this request
+    // while the user is still at the Touch ID prompt.
+    const ping = setInterval(() => {
+      try {
+        connection.postMessage('ping');
+      } catch {
+        // Disconnected; onDisconnect handles it.
+      }
+    }, 10_000);
     connection.onMessage.addListener((value: unknown) => {
-      const message = value as { request?: BiometricRequest; error?: string };
+      const message = value as { request?: BiometricRequest; error?: string; done?: boolean };
+      if (message.done) {
+        clearTimeout(watchdogRef.current);
+        window.close();
+        return;
+      }
       if (message.request) {
         setRequest(message.request);
         void runRef.current(message.request);
       }
       if (message.error) {
+        clearTimeout(watchdogRef.current);
+        setFinishing(false);
         setError(message.error);
         setBusy(false);
       }
     });
     connection.onDisconnect.addListener(() => {
+      clearInterval(ping);
+      disconnectedRef.current = true;
       window.close();
     });
     portRef.current = connection;
     return () => {
+      clearInterval(ping);
       connection.disconnect();
     };
   }, [id]);
