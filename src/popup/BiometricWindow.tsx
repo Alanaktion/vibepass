@@ -77,14 +77,16 @@ async function enroll(salt: Uint8Array, rpId: string | undefined): Promise<Enrol
       ? { credentialId, publicKey: new Uint8Array(publicKey) }
       : null;
   };
-  if (prf?.enabled === false) {
+  const first = prf?.results?.first;
+  if (first) return { credentialId, prf: bytes(first) };
+  // Only a store that says it did PRF gets a second prompt for the output. Chrome's built-in
+  // store may say nothing at all, and a second prompt there can hang out of sight.
+  if (prf?.enabled !== true) {
     const fallback = gate();
     if (fallback) return fallback;
     await forget(credentialId, rpId);
     throw new Error(noPrfAdvice(storeOf(credential)));
   }
-  const first = prf?.results?.first;
-  if (first) return { credentialId, prf: bytes(first) };
   try {
     return { credentialId, prf: await evaluate(credentialId, salt, rpId) };
   } catch (error) {
@@ -182,11 +184,26 @@ export function BiometricWindow({ id }: { id: string }) {
   const [label, setLabel] = useState('biometrics');
   const [request, setRequest] = useState<BiometricRequest | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The browser's prompt is done and Vibepass is finishing up. */
+  const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState('');
   const portRef = useRef<Runtime.Port | null>(null);
+  // The port listener is set up once; it calls the latest run().
+  const runRef = useRef<(req: BiometricRequest) => Promise<void>>(() => Promise.resolve());
+
+  /** The worker closes this window when it's done; if it doesn't answer, let the user retry. */
+  function waitForWorker() {
+    setFinishing(true);
+    setTimeout(() => {
+      setError('Vibepass didn’t finish. Try again.');
+      setBusy(false);
+      setFinishing(false);
+    }, 20_000);
+  }
 
   async function run(req: BiometricRequest) {
     setBusy(true);
+    setFinishing(false);
     setError('');
     try {
       if (req.mode === 'verify') {
@@ -196,6 +213,7 @@ export function BiometricWindow({ id }: { id: string }) {
           req.rpId,
         );
         portRef.current?.postMessage({ credentialId: req.credentialId, assertion });
+        waitForWorker();
         return;
       }
       const salt = fromBase64(req.salt);
@@ -218,11 +236,16 @@ export function BiometricWindow({ id }: { id: string }) {
           publicKey: toBase64(result.publicKey),
         });
       }
+      waitForWorker();
     } catch (e) {
       setError(failure(e));
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    runRef.current = run;
+  });
 
   useEffect(() => {
     void biometricSupport().then((s) => {
@@ -233,7 +256,7 @@ export function BiometricWindow({ id }: { id: string }) {
       const message = value as { request?: BiometricRequest; error?: string };
       if (message.request) {
         setRequest(message.request);
-        void run(message.request);
+        void runRef.current(message.request);
       }
       if (message.error) {
         setError(message.error);
@@ -254,7 +277,11 @@ export function BiometricWindow({ id }: { id: string }) {
     <main class="screen stack">
       <h1>{action}</h1>
       <p class="muted">
-        {busy ? `Follow your browser’s prompt to use ${label}.` : 'Vibepass needs you to confirm.'}
+        {finishing
+          ? 'Finishing…'
+          : busy
+            ? `Follow your browser’s prompt to use ${label}.`
+            : 'Vibepass needs you to confirm.'}
       </p>
       {error && (
         <p role="alert" class="error">
