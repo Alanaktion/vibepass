@@ -69,14 +69,18 @@ autofill, and a calm item view. Nothing to migrate.
   the next master password unlock, which turns it back on without asking for the PIN again.
   Optionally, the PIN also answers items with master password re-prompt.
 - **Touch ID and Windows Hello:** Settings, "Unlock with Touch ID". Vibepass saves a passkey
-  named "Vibepass unlock" for your vault server's domain, in iCloud Keychain (Passwords) or Google
-  Password Manager, and uses its PRF output to unlock, so it works without Bitwarden's desktop
-  app. Unlocking opens a small window for the browser's prompt. Needs Chrome or Edge 122+ or
-  Firefox 150+, and macOS 15 or later, or Windows 11 with the February 2026 update. A server
-  reached by IP address has no domain for the passkey: Chrome then uses the extension's own
-  origin, which on macOS only Chrome's built-in profile store accepts, and that store can't
-  unlock Vibepass; Firefox can't do it at all. The passkey shows in your password manager and
-  may be offered by the web vault's "Log in with passkey", where it won't work.
+  named "Vibepass unlock" for your vault server's domain and unlocks with it, without
+  Bitwarden's desktop app. Unlocking opens a small window for the browser's prompt. Needs Chrome
+  or Edge 122+ or Firefox 150+ (Firefox only with a server that has a domain name).
+  - Where the passkey store supports PRF (iCloud Keychain or Google Password Manager, on macOS
+    15+; Windows Hello with the February 2026 update), its PRF output unlocks the vault key
+    directly, including after a browser restart.
+  - Otherwise (Chrome's built-in store on a Mac without iCloud Keychain), Touch ID works as a
+    gate: unlock once with the master password or PIN after the browser starts, and after that
+    Touch ID unlocks. The key it guards lives only in memory (`storage.session`), like the PIN's
+    default mode.
+  - The passkey shows in your password manager, and the web vault's "Log in with passkey" may
+    offer it, where it won't work.
 - **Passkeys:** when a site asks to sign in with a passkey and your vault has one for it
   (saved by Vibepass or any Bitwarden client), Vibepass shows its own prompt: pick the passkey,
   or choose "Use another device or security key" to get the browser's usual sheet. With editing

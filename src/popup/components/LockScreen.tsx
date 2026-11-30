@@ -18,7 +18,7 @@ export function LockScreen({ status, onStatus }: Props) {
   // Too many wrong PINs (or a browser restart) turns PIN unlock off until the master password.
   const usePin = status.pin.unlock && preferPin;
   const biometric = useBiometricSupport();
-  const showBiometric = status.biometric && biometric.available;
+  const showBiometric = status.biometricReady && biometric.available;
 
   async function unlockBiometric() {
     setBusy(true);
@@ -108,6 +108,12 @@ export function LockScreen({ status, onStatus }: Props) {
           >
             {usePin ? 'Use master password instead' : 'Use PIN instead'}
           </button>
+        )}
+        {status.biometric && !status.biometricReady && biometric.available && (
+          <p class="muted small">
+            {biometric.label} works again after you unlock once with your master password
+            {status.pin.unlock ? ' or PIN' : ''}.
+          </p>
         )}
         {!status.pin.unlock && status.pin.set && (
           <p class="muted small">Enter your master password to turn PIN unlock back on.</p>

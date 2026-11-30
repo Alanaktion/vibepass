@@ -14,6 +14,7 @@ import {
   decryptUserKeyWithPin,
   fromBase64,
   keyFromPrf,
+  makeCipherKey,
   protectUserKeyWithPin,
   wrapKey,
   deriveLoginKeys,
@@ -40,6 +41,7 @@ import {
 } from '../shared/messages';
 import type { PinDeps, PinEnvelope, PinRecord } from '../storage/pin';
 import type { BiometricDeps, BiometricRecord } from '../storage/biometric';
+import { verifyAssertion, type BiometricAssertion, type BiometricRequest } from './biometric';
 import type { SearchIndex } from '../search';
 import type { CachedVault } from '../storage/vault-cache';
 import type { Account } from '../storage/account';
@@ -121,6 +123,8 @@ export interface ServiceDeps {
 
 /** Encrypted with the user key beside the biometric-wrapped key, to notice a rotated key. */
 const BIOMETRIC_CHECK = 'vibepass-biometric';
+const GATE_AFTER_RESTART =
+  'After a browser restart, unlock once with your master password or PIN. Touch ID works again after that.';
 
 /** Wrong PINs in a row before the PIN stops working until the master password is entered. */
 export const MAX_PIN_ATTEMPTS = 5;
@@ -171,6 +175,10 @@ export class VaultService {
   /** Whether the memory-only PIN envelope exists (PIN unlock until the browser restarts). */
   private pinInSession = false;
   private biometric: BiometricRecord | null = null;
+  /** Gate mode: the memory-only key exists (an unlock happened since the browser started). */
+  private gateReady = false;
+  /** Gate mode: the challenge the current unlock window must sign. */
+  private gateChallenge: Uint8Array | null = null;
 
   constructor(
     private readonly vault: VaultState,
@@ -346,16 +354,27 @@ export class VaultService {
 
   // --- Biometric unlock -------------------------------------------------------------------
 
-  /** What the biometric window needs to unlock: the saved passkey and its PRF input. */
-  async biometricRequest(): Promise<{ credentialId: string; salt: string; rpId?: string } | null> {
+  /**
+   * What the biometric window needs to unlock. PRF mode: the saved passkey and its PRF input.
+   * Gate mode: the passkey and a fresh challenge for it to sign (single use).
+   */
+  async biometricRequest(): Promise<BiometricRequest | null> {
     await this.ready;
     const record = this.biometric;
     if (!record) return null;
-    return {
-      credentialId: record.credentialId,
-      salt: record.salt,
-      ...(record.rpId === undefined ? {} : { rpId: record.rpId }),
-    };
+    const rp = record.rpId === undefined ? {} : { rpId: record.rpId };
+    if (record.mode === 'gate') {
+      if (!this.gateReady) throw new Error(GATE_AFTER_RESTART);
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      this.gateChallenge = challenge;
+      return {
+        mode: 'verify',
+        credentialId: record.credentialId,
+        challenge: toBase64(challenge),
+        ...rp,
+      };
+    }
+    return { mode: 'unlock', credentialId: record.credentialId, salt: record.salt, ...rp };
   }
 
   /** The vault server's URL, for picking the unlock passkey's relying party. */
@@ -379,6 +398,7 @@ export class VaultService {
     prfBytes.fill(0);
     try {
       const record: BiometricRecord = {
+        mode: 'prf',
         userId: account.userId,
         credentialId,
         ...(rpId === undefined ? {} : { rpId }),
@@ -387,12 +407,43 @@ export class VaultService {
         check: await encryptString(BIOMETRIC_CHECK, userKey),
       };
       this.assertKey(userKey);
+      await this.deps.biometric.clear();
       await this.deps.biometric.save(record);
       this.biometric = record;
+      this.gateReady = false;
     } finally {
       wrapping.fill(0);
     }
-    this.vault.setBiometric(true);
+    this.publishBiometric();
+    this.notify();
+    return this.vault.status();
+  }
+
+  /**
+   * Gate mode, for a passkey store without PRF: remember the passkey's public key, and keep the
+   * user key in memory under a random key that only a verified Touch ID check releases.
+   */
+  async enrollBiometricGate(
+    credentialId: string,
+    publicKey: string,
+    rpId?: string,
+  ): Promise<VaultStatus> {
+    await this.ready;
+    const account = this.vault.currentAccount;
+    const userKey = this.vault.key;
+    if (!account || !userKey) throw new CodedError('Vibepass is locked', 'locked');
+    const record: BiometricRecord = {
+      mode: 'gate',
+      userId: account.userId,
+      credentialId,
+      ...(rpId === undefined ? {} : { rpId }),
+      publicKey,
+    };
+    await this.deps.biometric.clear();
+    await this.deps.biometric.save(record);
+    this.biometric = record;
+    await this.armGate(userKey);
+    this.publishBiometric();
     this.notify();
     return this.vault.status();
   }
@@ -404,6 +455,7 @@ export class VaultService {
     const record = this.biometric;
     if (!account) throw new Error('Log in first');
     if (!record) throw new Error('Biometric unlock is off. Unlock with your master password.');
+    if (record.mode === 'gate') throw new Error('Try again.');
     if (credentialId !== record.credentialId) {
       throw new Error('That passkey isn’t the one Vibepass saved. Try again.');
     }
@@ -433,13 +485,78 @@ export class VaultService {
     return this.vault.status();
   }
 
+  /** Gate mode: unlock after checking the passkey signed this unlock's challenge. */
+  async unlockWithBiometricGate(
+    credentialId: string,
+    assertion: BiometricAssertion,
+    origin: string,
+  ): Promise<VaultStatus> {
+    await this.ready;
+    const account = this.vault.currentAccount;
+    const record = this.biometric;
+    if (!account) throw new Error('Log in first');
+    if (record?.mode !== 'gate') throw new Error('Try again.');
+    // The challenge stays for retries in the same window; a new request replaces it.
+    const challenge = this.gateChallenge;
+    if (!challenge) throw new Error('That took too long. Try again.');
+    if (credentialId !== record.credentialId) {
+      throw new Error('That passkey isn’t the one Vibepass saved. Try again.');
+    }
+    const ok = await verifyAssertion(assertion, fromBase64(record.publicKey), challenge, origin);
+    if (!ok)
+      throw new Error('That didn’t unlock Vibepass. Try again, or use your master password.');
+    this.gateChallenge = null;
+    const gate = await this.deps.biometric.loadGate();
+    if (!gate) {
+      this.gateReady = false;
+      this.publishBiometric();
+      throw new Error(GATE_AFTER_RESTART);
+    }
+    const generation = ++this.generation;
+    const gateKey = fromBase64(gate.key);
+    let userKey: SymmetricKey;
+    try {
+      userKey = await unwrapKey(gate.protectedUserKey, gateKey);
+    } finally {
+      gateKey.fill(0);
+    }
+    this.checkGeneration(generation);
+    await this.openVault(userKey, account);
+    return this.vault.status();
+  }
+
   async removeBiometric(): Promise<VaultStatus> {
     await this.ready;
     this.biometric = null;
+    this.gateReady = false;
+    this.gateChallenge = null;
     await this.deps.biometric.clear();
-    this.vault.setBiometric(false);
+    this.publishBiometric();
     this.notify();
     return this.vault.status();
+  }
+
+  /** Gate mode: after any unlock, keep a memory-only copy of the user key for Touch ID. */
+  private async armGate(userKey: SymmetricKey): Promise<void> {
+    if (this.biometric?.mode !== 'gate') return;
+    const gateKey = await makeCipherKey();
+    try {
+      const protectedUserKey = await wrapKey(userKey, gateKey);
+      this.assertKey(userKey);
+      await this.deps.biometric.saveGate({ key: toBase64(gateKey), protectedUserKey });
+    } finally {
+      gateKey.fill(0);
+    }
+    if (!this.gateReady) {
+      this.gateReady = true;
+      this.publishBiometric();
+      this.notify();
+    }
+  }
+
+  private publishBiometric(): void {
+    const record = this.biometric;
+    this.vault.setBiometric(record !== null, record?.mode === 'gate' ? this.gateReady : true);
   }
 
   // --- PIN unlock -------------------------------------------------------------------------
@@ -838,6 +955,9 @@ export class VaultService {
     // VaultState shows "unlocked" once it has the key; items arrive with showVault().
     this.vault.unlock(userKey, emptyVault());
     await this.deps.session.save(this.session);
+    void this.armGate(userKey).catch(() => {
+      log.warn('could not arm biometric unlock');
+    });
   }
 
   private async accessToken(
@@ -1335,7 +1455,8 @@ export class VaultService {
     const biometric = await this.deps.biometric.load();
     if (biometric && biometric.userId === account.userId) {
       this.biometric = biometric;
-      this.vault.setBiometric(true);
+      this.gateReady = biometric.mode === 'gate' && (await this.deps.biometric.loadGate()) !== null;
+      this.publishBiometric();
     } else if (biometric) {
       await this.deps.biometric.clear();
     }

@@ -44,6 +44,11 @@ export interface VaultStatus {
   pin: PinStatus;
   /** Biometric unlock (Touch ID, Windows Hello) is set up for this account. */
   biometric: boolean;
+  /**
+   * Biometric unlock works right now. False in gate mode (stores without PRF) until the vault
+   * has been unlocked another way since the browser started.
+   */
+  biometricReady: boolean;
 }
 
 /** PIN unlock, as the popup needs to know it. Never holds the PIN or anything derived from it. */

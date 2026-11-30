@@ -22,6 +22,7 @@ const base: VaultStatus = {
   version: 1,
   pin: NO_PIN,
   biometric: false,
+  biometricReady: false,
 };
 
 const hit = (id: string, name: string, siteMatch: boolean): SearchHit => ({

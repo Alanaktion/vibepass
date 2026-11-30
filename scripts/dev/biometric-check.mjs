@@ -117,6 +117,7 @@ async function inWindow(options = {}) {
 
 try {
   await popup.getByLabel('Server URL', { exact: true }).fill(serverUrl);
+  await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Email', { exact: true }).fill(email);
   await popup.getByLabel('Master password', { exact: true }).fill(password);
   await popup.getByRole('button', { name: 'Log in' }).click();
@@ -161,6 +162,30 @@ try {
   const answer = await refused;
   check('a device without the passkey is refused', typeof answer?.error === 'string');
   check('the vault is still locked', (await send('vault:status')).state === 'locked');
+
+  // Gate mode: a store without PRF (like Chrome's built-in store on macOS). Unlock once with
+  // the master password so the memory-only key exists, then Touch ID unlocks.
+  await popup.reload();
+  await popup.getByLabel('Master password', { exact: true }).fill(password);
+  await popup
+    .getByRole('button', { name: /Unlock/ })
+    .last()
+    .click();
+  await popup.getByLabel('Search vault', { exact: true }).waitFor();
+  await send('biometric:remove');
+  const gateEnrolling = send('biometric:enroll');
+  const gateWindow = await inWindow({ prf: false });
+  const gateEnrolled = await gateEnrolling;
+  check(
+    'a store without PRF falls back to gate mode',
+    gateEnrolled?.biometric === true && gateEnrolled.biometricReady === true,
+  );
+  await send('vault:lock');
+  const gateUnlocking = send('biometric:unlock');
+  await inWindow({ prf: false, credentials: gateWindow.added });
+  const gateUnlocked = await gateUnlocking;
+  check('gate mode unlocks with a verified signature', gateUnlocked?.state === 'unlocked');
+  check('the vault has items after gate unlock', (gateUnlocked?.itemCount ?? 0) > 0);
 } catch (error) {
   console.error(error);
   check('ran to the end', false);

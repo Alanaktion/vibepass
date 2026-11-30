@@ -6,7 +6,7 @@ import type { Account } from '../src/storage/account';
 import { DEFAULT_GENERATOR, type StoredGeneratorOptions } from '../src/storage/generator';
 import type { UnlockedSession } from '../src/storage/session';
 import type { PinEnvelope, PinRecord } from '../src/storage/pin';
-import type { BiometricRecord } from '../src/storage/biometric';
+import type { BiometricGate, BiometricRecord } from '../src/storage/biometric';
 import type { VaultState } from '../src/vault/state';
 import type { OfficialVaultFixture } from './fixtures';
 
@@ -259,6 +259,7 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pin: PinRecord | null;
     pinSession: PinEnvelope | null;
     biometric: BiometricRecord | null;
+    biometricGate: BiometricGate | null;
   };
 } {
   const stored = {
@@ -272,6 +273,7 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pin: null as PinRecord | null,
     pinSession: null as PinEnvelope | null,
     biometric: null as BiometricRecord | null,
+    biometricGate: null as BiometricGate | null,
   };
   let now = Date.parse('2026-11-25T00:00:00Z');
   return {
@@ -372,6 +374,12 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
       },
       clear: () => {
         stored.biometric = null;
+        stored.biometricGate = null;
+        return Promise.resolve();
+      },
+      loadGate: () => Promise.resolve(stored.biometricGate),
+      saveGate: (gate) => {
+        stored.biometricGate = gate;
         return Promise.resolve();
       },
     },

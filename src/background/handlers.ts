@@ -9,6 +9,7 @@ import type { VaultService } from './service';
 import type { createAutofill } from './autofill';
 import type { createPasskeys } from './passkeys';
 import { unlockRpId, type askBiometric } from './biometric';
+import browser from '../shared/browser';
 import { toBase64 } from '../crypto';
 
 export interface BackgroundContext {
@@ -28,6 +29,8 @@ export interface BackgroundContext {
   biometric?: typeof askBiometric;
   /** Picks the unlock passkey's relying party (tests replace the permission check). */
   unlockRpId?: typeof unlockRpId;
+  /** This extension's origin, which gate-mode assertions must name. */
+  extensionOrigin?: string;
   now?: () => number;
 }
 
@@ -83,8 +86,15 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       }
       await ask(
         { mode: 'enroll', salt, ...(rpId === undefined ? {} : { rpId }) },
-        async ({ credentialId, prf }) => {
-          await service.enrollBiometric(credentialId, salt, prf, rpId);
+        async (result) => {
+          // A store without PRF answers with its public key: gate mode (see storage/biometric.ts).
+          if ('prf' in result) {
+            await service.enrollBiometric(result.credentialId, salt, result.prf, rpId);
+          } else if ('publicKey' in result) {
+            await service.enrollBiometricGate(result.credentialId, result.publicKey, rpId);
+          } else {
+            throw new Error('Try again.');
+          }
         },
       );
       // The popup closed when the window took focus; bring it back to show the result.
@@ -95,8 +105,12 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const ask = need(ctx.biometric, 'Biometric unlock');
       const saved = await service.biometricRequest();
       if (!saved) throw new Error('Biometric unlock is off. Unlock with your master password.');
-      await ask({ mode: 'unlock', ...saved }, async ({ credentialId, prf }) => {
-        await service.unlockWithBiometric(credentialId, prf);
+      const origin = ctx.extensionOrigin ?? new URL(browser.runtime.getURL('')).origin;
+      await ask(saved, async (result) => {
+        if ('prf' in result) await service.unlockWithBiometric(result.credentialId, result.prf);
+        else if ('assertion' in result) {
+          await service.unlockWithBiometricGate(result.credentialId, result.assertion, origin);
+        } else throw new Error('Try again.');
       });
       void ctx.openPopup?.().catch(() => undefined);
       return service.status();

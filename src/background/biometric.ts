@@ -5,10 +5,14 @@
  */
 import browser, { type Runtime } from '../shared/browser';
 
-/** What the window should do: make a new platform passkey, or use the saved one. */
+/**
+ * What the window should do: make a new platform passkey, use the saved one for its PRF output,
+ * or (gate mode, for stores without PRF) just sign the worker's challenge with it.
+ */
 export type BiometricRequest =
   | { mode: 'enroll'; salt: string; rpId?: string }
-  | { mode: 'unlock'; salt: string; credentialId: string; rpId?: string };
+  | { mode: 'unlock'; salt: string; credentialId: string; rpId?: string }
+  | { mode: 'verify'; challenge: string; credentialId: string; rpId?: string };
 
 /**
  * The relying party for the unlock passkey: the vault server's host name, when Vibepass has
@@ -34,18 +38,117 @@ export async function unlockRpId(serverUrl: string): Promise<string | undefined>
   return granted ? host : undefined;
 }
 
-/** The window's answer. `prf` is the 32-byte PRF output, base64; it lives only in this message. */
-export interface BiometricResult {
-  credentialId: string;
-  prf: string;
+/**
+ * The window's answer, all base64. `prf` is the 32-byte PRF output; it lives only in this
+ * message. A store without PRF answers setup with the passkey's ES256 public key (SPKI) instead,
+ * and gate-mode unlock with a signed assertion.
+ */
+export type BiometricResult =
+  | { credentialId: string; prf: string }
+  | { credentialId: string; publicKey: string }
+  | { credentialId: string; assertion: BiometricAssertion };
+
+export interface BiometricAssertion {
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
 }
 
 export const BIOMETRIC_PARAM = 'biometric';
 const TIMEOUT_MS = 120_000;
 
 function isResult(value: unknown): value is BiometricResult {
-  const v = value as Partial<BiometricResult> | null;
-  return typeof v?.credentialId === 'string' && typeof v.prf === 'string';
+  const v = value as {
+    credentialId?: unknown;
+    prf?: unknown;
+    publicKey?: unknown;
+    assertion?: unknown;
+  } | null;
+  if (typeof v?.credentialId !== 'string') return false;
+  if (typeof v.prf === 'string' || typeof v.publicKey === 'string') return true;
+  const a = v.assertion as Partial<Record<keyof BiometricAssertion, unknown>> | undefined;
+  return (
+    typeof a?.authenticatorData === 'string' &&
+    typeof a.clientDataJSON === 'string' &&
+    typeof a.signature === 'string'
+  );
+}
+
+/** ECDSA signatures arrive DER-encoded; Web Crypto wants the raw 64-byte r || s. */
+function derToRaw(der: Uint8Array): Uint8Array {
+  if (der[0] !== 0x30) throw new Error('Bad signature');
+  let offset = 2;
+  const out = new Uint8Array(64);
+  for (let i = 0; i < 2; i++) {
+    if (der[offset] !== 0x02) throw new Error('Bad signature');
+    const length = der[offset + 1] ?? 0;
+    let value = der.subarray(offset + 2, offset + 2 + length);
+    while (value.length > 32 && value[0] === 0) value = value.subarray(1);
+    if (value.length > 32) throw new Error('Bad signature');
+    out.set(value, i * 32 + (32 - value.length));
+    offset += 2 + length;
+  }
+  return out;
+}
+
+/**
+ * Gate mode: check the window's assertion was made just now, by the saved passkey, for our
+ * challenge and origin, with user verification (Touch ID, Windows Hello, or the device PIN).
+ */
+export async function verifyAssertion(
+  assertion: BiometricAssertion,
+  publicKey: Uint8Array,
+  challenge: Uint8Array,
+  origin: string,
+): Promise<boolean> {
+  try {
+    const clientDataBytes = fromB64(assertion.clientDataJSON);
+    const clientData = JSON.parse(new TextDecoder().decode(clientDataBytes)) as {
+      type?: string;
+      challenge?: string;
+      origin?: string;
+    };
+    if (clientData.type !== 'webauthn.get' || clientData.origin !== origin) return false;
+    if (clientData.challenge !== toB64Url(challenge)) return false;
+    const authData = fromB64(assertion.authenticatorData);
+    const flags = authData[32] ?? 0;
+    // UP (0x01) and UV (0x04): someone was there, and the device verified who.
+    if ((flags & 0x05) !== 0x05) return false;
+    const key = await crypto.subtle.importKey(
+      'spki',
+      publicKey as Uint8Array<ArrayBuffer>,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    );
+    const clientHash = new Uint8Array(
+      await crypto.subtle.digest('SHA-256', clientDataBytes as Uint8Array<ArrayBuffer>),
+    );
+    const signed = new Uint8Array(authData.length + clientHash.length);
+    signed.set(authData);
+    signed.set(clientHash, authData.length);
+    return await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      key,
+      derToRaw(fromB64(assertion.signature)) as Uint8Array<ArrayBuffer>,
+      signed,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function fromB64(value: string): Uint8Array {
+  const binary = atob(value);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function toB64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /**

@@ -33,9 +33,11 @@ export class VaultState {
   private version = 0;
   private pinStatus: PinStatus = NO_PIN;
   private biometric = false;
+  private biometricReady = false;
 
-  setBiometric(on: boolean): void {
+  setBiometric(on: boolean, ready: boolean): void {
     this.biometric = on;
+    this.biometricReady = on && ready;
   }
 
   /** The service keeps PIN unlock's state; the vault only reports it. */
@@ -59,6 +61,7 @@ export class VaultState {
       version: this.version,
       pin: this.account ? this.pinStatus : NO_PIN,
       biometric: this.account !== null && this.biometric,
+      biometricReady: this.account !== null && this.biometricReady,
     };
   }
 

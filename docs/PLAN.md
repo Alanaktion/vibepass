@@ -378,7 +378,8 @@ Prioritized from beta feedback. Candidates from the spec:
   2026-11-28 (ADR 0005), a platform passkey's WebAuthn PRF output wraps the user key. Since
   2026-11-30 the passkey is made for the vault server's domain, so it can live in iCloud
   Keychain or Google Password Manager (Chrome's profile authenticator has no PRF), and Firefox
-  150+ can use it too. Checked by `tests/biometric.test.ts` and `scripts/dev/biometric-check.mjs` (8 of 8
+  150+ can use it too. Stores without PRF fall back to gate mode (Touch ID after one unlock per
+  browser session). Checked by `tests/biometric.test.ts` and `scripts/dev/biometric-check.mjs` (8 of 8
   in Chromium with a virtual authenticator against Vaultwarden 1.37.5). Not yet: a check on a
   real Mac and Windows machine, and biometrics answering re-prompt.
 - Attachment upload.

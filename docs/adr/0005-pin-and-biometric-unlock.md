@@ -95,3 +95,22 @@ it) can ask for this passkey too. It still needs the user's fingerprint or face,
 output it would get is useless without the random salt and wrapped key, which live only in the
 extension's storage. The web vault's "Log in with passkey" may list it, and it won't work there.
 `scripts/dev/biometric-check.mjs` checks both cases (localhost and 127.0.0.1).
+
+## Revision (2026-11-30): gate mode for stores without PRF
+
+Alan keeps iCloud Keychain off on his Mac, so Chrome uses its built-in profile store, which
+has no PRF. He chose (decision card, 2026-11-30) a fallback rather than requiring iCloud:
+
+- When setup finds no PRF and the passkey is ES256, the window returns its public key and the
+  worker saves a gate-mode record (`mode: 'gate'`, nothing secret on disk).
+- After every unlock by any means, the worker wraps the user key with a fresh random key and
+  keeps both in `storage.session` (memory only, gone when the browser closes).
+- To unlock, the worker issues a random challenge; the window signs it with the passkey
+  (user verification required); the worker checks the ES256 signature against the saved
+  public key, the challenge, the extension origin, and the UP and UV flags
+  (`verifyAssertion`), then unwraps the memory-only key.
+- Strength: like the PIN's default mode. It stops someone at the keyboard; it adds nothing
+  against code that can read the browser's memory, and the first unlock after a browser start
+  needs the master password or PIN. PRF mode stays the default wherever the store supports it.
+- `scripts/dev/biometric-check.mjs` now also runs gate mode end to end with a virtual
+  authenticator without PRF (11 of 11, for a domain server and an IP server).

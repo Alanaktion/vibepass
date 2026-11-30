@@ -33,15 +33,20 @@ async function evaluate(
     },
   })) as PublicKeyCredential | null;
   const first = credential?.getClientExtensionResults().prf?.results?.first;
-  if (!first) throw new Error('This device didn’t return a key for Vibepass.');
+  if (!first) throw new NoPrfError('This device didn’t return a key for Vibepass.');
   return bytes(first);
 }
 
-/** Make a platform passkey for Vibepass, then get its PRF output (from create, or one more ask). */
-async function enroll(
-  salt: Uint8Array,
-  rpId: string | undefined,
-): Promise<{ credentialId: Uint8Array; prf: Uint8Array }> {
+type Enrolled =
+  | { credentialId: Uint8Array; prf: Uint8Array }
+  | { credentialId: Uint8Array; publicKey: Uint8Array };
+
+/**
+ * Make a platform passkey for Vibepass, then get its PRF output (from create, or one more ask).
+ * A store without PRF (Chrome's built-in store on macOS) falls back to gate mode: the worker
+ * keeps the passkey's public key and checks its signatures instead.
+ */
+async function enroll(salt: Uint8Array, rpId: string | undefined): Promise<Enrolled> {
   const credential = (await navigator.credentials.create({
     publicKey: {
       // The vault server's host when Vibepass may use it (see unlockRpId), so the passkey can
@@ -65,12 +70,54 @@ async function enroll(
   if (!credential) throw new Error('No passkey was made.');
   const credentialId = new Uint8Array(credential.rawId);
   const prf = credential.getClientExtensionResults().prf;
+  const response = credential.response as AuthenticatorAttestationResponse;
+  const gate = (): Enrolled | null => {
+    const publicKey = response.getPublicKey();
+    return response.getPublicKeyAlgorithm() === -7 && publicKey
+      ? { credentialId, publicKey: new Uint8Array(publicKey) }
+      : null;
+  };
   if (prf?.enabled === false) {
+    const fallback = gate();
+    if (fallback) return fallback;
     await forget(credentialId, rpId);
     throw new Error(noPrfAdvice(storeOf(credential)));
   }
   const first = prf?.results?.first;
-  return { credentialId, prf: first ? bytes(first) : await evaluate(credentialId, salt, rpId) };
+  if (first) return { credentialId, prf: bytes(first) };
+  try {
+    return { credentialId, prf: await evaluate(credentialId, salt, rpId) };
+  } catch (error) {
+    const fallback = error instanceof NoPrfError ? gate() : null;
+    if (fallback) return fallback;
+    throw error;
+  }
+}
+
+class NoPrfError extends Error {}
+
+/** Gate mode: sign the worker's challenge with the saved passkey, with user verification. */
+async function sign(
+  credentialId: Uint8Array,
+  challenge: Uint8Array,
+  rpId: string | undefined,
+): Promise<{ authenticatorData: string; clientDataJSON: string; signature: string }> {
+  const credential = (await navigator.credentials.get({
+    publicKey: {
+      ...(rpId === undefined ? {} : { rpId }),
+      challenge: challenge as Uint8Array<ArrayBuffer>,
+      allowCredentials: [{ type: 'public-key', id: credentialId as Uint8Array<ArrayBuffer> }],
+      userVerification: 'required',
+      timeout: TIMEOUT_MS,
+    },
+  })) as PublicKeyCredential | null;
+  if (!credential) throw new Error('No passkey answered.');
+  const response = credential.response as AuthenticatorAssertionResponse;
+  return {
+    authenticatorData: toBase64(new Uint8Array(response.authenticatorData)),
+    clientDataJSON: toBase64(new Uint8Array(response.clientDataJSON)),
+    signature: toBase64(new Uint8Array(response.signature)),
+  };
 }
 
 /** Passkey stores by AAGUID, to say where the browser put the passkey. */
@@ -142,19 +189,35 @@ export function BiometricWindow({ id }: { id: string }) {
     setBusy(true);
     setError('');
     try {
+      if (req.mode === 'verify') {
+        const assertion = await sign(
+          fromBase64(req.credentialId),
+          fromBase64(req.challenge),
+          req.rpId,
+        );
+        portRef.current?.postMessage({ credentialId: req.credentialId, assertion });
+        return;
+      }
       const salt = fromBase64(req.salt);
-      const result =
+      const result: Enrolled =
         req.mode === 'enroll'
           ? await enroll(salt, req.rpId)
           : {
               credentialId: fromBase64(req.credentialId),
               prf: await evaluate(fromBase64(req.credentialId), salt, req.rpId),
             };
-      portRef.current?.postMessage({
-        credentialId: toBase64(result.credentialId),
-        prf: toBase64(result.prf),
-      });
-      result.prf.fill(0);
+      if ('prf' in result) {
+        portRef.current?.postMessage({
+          credentialId: toBase64(result.credentialId),
+          prf: toBase64(result.prf),
+        });
+        result.prf.fill(0);
+      } else {
+        portRef.current?.postMessage({
+          credentialId: toBase64(result.credentialId),
+          publicKey: toBase64(result.publicKey),
+        });
+      }
     } catch (e) {
       setError(failure(e));
       setBusy(false);

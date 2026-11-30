@@ -35,13 +35,14 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
     await service.login(LOGIN);
     const status = await service.enrollBiometric(CREDENTIAL, 'c2FsdA==', PRF);
     expect(status.biometric).toBe(true);
-    expect(deps.stored.biometric?.protectedUserKey).toMatch(/^2\./);
+    expect(deps.stored.biometric).toMatchObject({ mode: 'prf', protectedUserKey: /^2\./ });
     expect(JSON.stringify(deps.stored.biometric)).not.toContain(PRF);
     await service.lock();
 
     const restarted = new VaultService(vault, search, deps);
     expect((await restarted.status()).biometric).toBe(true);
     expect(await restarted.biometricRequest()).toEqual({
+      mode: 'unlock',
       credentialId: CREDENTIAL,
       salt: 'c2FsdA==',
     });
@@ -119,5 +120,125 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
     } finally {
       contains.mockResolvedValue(false);
     }
+  });
+
+  describe('gate mode, for stores without PRF', () => {
+    const ORIGIN = 'chrome-extension://abcdef';
+
+    async function passkey() {
+      const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+        'sign',
+        'verify',
+      ]);
+      const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
+      const sign = async (challenge: string, options: { origin?: string; flags?: number } = {}) => {
+        const b64url = challenge.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const clientData = new TextEncoder().encode(
+          JSON.stringify({
+            type: 'webauthn.get',
+            challenge: b64url,
+            origin: options.origin ?? ORIGIN,
+          }),
+        );
+        const authData = new Uint8Array(37);
+        authData[32] = options.flags ?? 0x05;
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', clientData));
+        const signed = new Uint8Array([...authData, ...hash]);
+        const raw = new Uint8Array(
+          await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, signed),
+        );
+        return {
+          authenticatorData: toBase64(authData),
+          clientDataJSON: toBase64(clientData),
+          signature: toBase64(der(raw)),
+        };
+      };
+      return { publicKey: toBase64(spki), sign };
+    }
+
+    /** Web Crypto signs r || s; WebAuthn authenticators send DER. */
+    function der(raw: Uint8Array): Uint8Array {
+      const int = (v: Uint8Array) => {
+        let i = 0;
+        while (i < v.length - 1 && v[i] === 0) i++;
+        let out = v.slice(i);
+        if ((out[0] ?? 0) & 0x80) out = new Uint8Array([0, ...out]);
+        return [0x02, out.length, ...out];
+      };
+      const body = [...int(raw.slice(0, 32)), ...int(raw.slice(32))];
+      return new Uint8Array([0x30, body.length, ...body]);
+    }
+
+    async function challengeOf(service: VaultService): Promise<string> {
+      const request = await service.biometricRequest();
+      if (request?.mode !== 'verify') throw new Error('expected a verify request');
+      return request.challenge;
+    }
+
+    it('unlocks with a fresh signed check while the browser runs, never from disk', async () => {
+      const { service, deps, vault, search } = setup();
+      await service.login(LOGIN);
+      const key = await passkey();
+      const status = await service.enrollBiometricGate(CREDENTIAL, key.publicKey, 'vault.test');
+      expect(status).toMatchObject({ biometric: true, biometricReady: true });
+      // Nothing on disk can open the vault; the gate key is memory-only.
+      expect(deps.stored.biometric).toEqual({
+        mode: 'gate',
+        userId: expect.any(String),
+        credentialId: CREDENTIAL,
+        rpId: 'vault.test',
+        publicKey: key.publicKey,
+      });
+      expect(deps.stored.biometricGate?.protectedUserKey).toMatch(/^2\./);
+      await service.lock();
+      expect(deps.stored.biometricGate).not.toBeNull();
+
+      const challenge = await challengeOf(service);
+      const unlocked = await service.unlockWithBiometricGate(
+        CREDENTIAL,
+        await key.sign(challenge),
+        ORIGIN,
+      );
+      expect(unlocked).toMatchObject({ state: 'unlocked', itemCount: 2 });
+
+      // A browser restart clears storage.session: the master password (or PIN) comes first.
+      await service.lock();
+      deps.stored.biometricGate = null;
+      const restarted = new VaultService(vault, search, deps);
+      expect(await restarted.status()).toMatchObject({ biometric: true, biometricReady: false });
+      await expect(restarted.biometricRequest()).rejects.toThrow('After a browser restart');
+      await restarted.unlock(fixture.password);
+      await vi.waitFor(() => {
+        expect(deps.stored.biometricGate).not.toBeNull();
+      });
+      expect((await restarted.status()).biometricReady).toBe(true);
+    });
+
+    it('refuses replays, other origins, missing verification, and other keys', async () => {
+      const { service } = setup();
+      await service.login(LOGIN);
+      const key = await passkey();
+      await service.enrollBiometricGate(CREDENTIAL, key.publicKey);
+      await service.lock();
+      const old = await challengeOf(service);
+      const fresh = await challengeOf(service);
+      const refuse = async (assertion: Awaited<ReturnType<typeof key.sign>>) => {
+        await expect(
+          service.unlockWithBiometricGate(CREDENTIAL, assertion, ORIGIN),
+        ).rejects.toThrow();
+      };
+      await refuse(await key.sign(old));
+      await refuse(await key.sign(fresh, { origin: 'https://evil.test' }));
+      await refuse(await key.sign(fresh, { flags: 0x01 }));
+      await refuse(await (await passkey()).sign(fresh));
+      expect((await service.status()).state).toBe('locked');
+      // The right answer still works, once.
+      const answer = await key.sign(fresh);
+      expect((await service.unlockWithBiometricGate(CREDENTIAL, answer, ORIGIN)).state).toBe(
+        'unlocked',
+      );
+      await service.lock();
+      await refuse(answer);
+    });
   });
 });
