@@ -38,6 +38,7 @@ html,
 body {
   height: 580px;
   overflow: hidden;
+  background: var(--bg);
 }
 
 body {
@@ -48,8 +49,11 @@ body {
   line-height: 1.35;
 }
 
+/* Chrome applies its default page zoom to the popup but caps the popup at 600 device pixels,
+   so at 125% the viewport is only 480px tall. Fit the viewport rather than the 580px body,
+   or the bottom bar is clipped off. */
 #app {
-  height: 100%;
+  height: min(100%, 100vh);
   display: flex;
   flex-direction: column;
 }
