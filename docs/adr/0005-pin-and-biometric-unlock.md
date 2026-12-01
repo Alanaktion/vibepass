@@ -59,8 +59,10 @@ an extension page, and use the PRF output to wrap the user key, the same way the
 Built for Chrome and Edge; hidden on Firefox until bug 1693562 ships.
 
 - Setup and unlock run in an extension window (`src/popup/BiometricWindow.tsx`), opened by the
-  worker (`src/background/biometric.ts`), which talks to it over a port only that window URL can
-  open. The window makes a platform passkey with no RP id, so the browser binds it to the
+  worker (`src/background/biometric.ts`), which sends it the request over a port only that window URL can
+  open. The window sends its answer back with `runtime.sendMessage` and gets the worker's reply
+  directly; the worker accepts it only from that window's URL. (On a Mac, the window's messages
+  on the port stopped reaching the worker after the Touch ID sheet.) The window makes a platform passkey with no RP id, so the browser binds it to the
   extension's own origin (`chrome-extension://<id>`), which no website can use. User
   verification is required.
 - The PRF output (with a random salt saved beside it) becomes a wrapping key the way Bitwarden's
