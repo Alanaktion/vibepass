@@ -39,6 +39,7 @@ import {
   pageForms,
 } from './forms';
 import { startFrame } from './frame';
+import { listenForWebAuthnResult } from './two-factor';
 import { InlineMenu, type MenuRow } from './menu';
 
 export function countLoginForms(root: ParentNode = document): number {
@@ -542,6 +543,7 @@ function main(): void {
     return;
   }
   browser.runtime.onMessage.addListener(handle);
+  listenForWebAuthnResult();
   startInlineMenu();
   startSaveBanner();
   sendMessage('autofill:page-ready', {

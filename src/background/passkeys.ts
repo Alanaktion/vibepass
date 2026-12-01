@@ -77,13 +77,27 @@ export function createPasskeys(deps: PasskeyDeps) {
     return site(pageUrl, null) !== null && (await enabled());
   }
 
+  /**
+   * The vault server's pages that read a security key for two-step login. Vibepass's own
+   * passkeys can't answer those, so leave them to the browser without a prompt.
+   */
+  function isKeyReaderPage(pageUrl: string): boolean {
+    try {
+      return /\/webauthn(-fallback)?-connector\.html$/.test(new URL(pageUrl).pathname);
+    } catch {
+      return false;
+    }
+  }
+
   async function getOptions(
     pageUrl: string,
     request: { rpId: string | null; allowCredentials: string[] },
   ): Promise<PasskeyGetOptions> {
     const where = site(pageUrl, request.rpId);
-    if (!where || !(await enabled())) return { state: 'off' };
+    if (!where || isKeyReaderPage(pageUrl) || !(await enabled())) return { state: 'off' };
     await deps.service.status();
+    // Logged out, there's nothing to unlock: the browser (and the user's own keys) answer.
+    if (!deps.vault.currentAccount) return { state: 'off' };
     if (!deps.vault.isUnlocked) return { state: 'locked' };
     const allowed = new Set(request.allowCredentials);
     const passkeys = [];
@@ -163,6 +177,7 @@ export function createPasskeys(deps: PasskeyDeps) {
     const settings = await deps.settings();
     if (!settings.passkeys || !settings.allowEdits) return { state: 'off' };
     await deps.service.status();
+    if (!deps.vault.currentAccount) return { state: 'off' };
     if (!deps.vault.isUnlocked) return { state: 'locked' };
 
     const excluded = new Set(request.excludeCredentials);

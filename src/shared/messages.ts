@@ -5,7 +5,8 @@
  * what it needs through these messages, so decrypted data only crosses the boundary on demand,
  * for the one item the user acted on.
  */
-import type { LoginChallenge } from '../api/types';
+import type { LoginChallenge, TwoFactorProvider } from '../api/types';
+import type { TwoFactorDetails } from '../api/client';
 import type { StoredGeneratorOptions } from '../storage/generator';
 import type { Settings } from '../storage/settings';
 import type { TotpCode } from '../vault/totp';
@@ -81,6 +82,20 @@ export const NO_PIN: PinStatus = {
 export interface PinOptions {
   afterRestart: boolean;
   reprompt: boolean;
+}
+
+/** A login waiting for its second step, as the popup shows it. No secrets. */
+export interface PendingLoginView {
+  step: 'two-factor' | 'new-device' | 'device-approval';
+  serverUrl: string;
+  email: string;
+  details: TwoFactorDetails | null;
+  /** Log in with device: the phrase both devices show. */
+  fingerprint: string | null;
+  /** The method a tab is (or was) running, to show it again. */
+  flowProvider: TwoFactorProvider | null;
+  /** Why the last try from a tab failed. */
+  error: string | null;
 }
 
 export interface LoginRequest {
@@ -219,8 +234,29 @@ export type PasskeyCreateOptions =
 export interface MessageMap {
   'vault:status': { request: undefined; response: VaultStatus };
   'vault:login': { request: LoginRequest; response: VaultStatus };
-  'vault:send-login-email': { request: LoginRequest; response: undefined };
-  'vault:resend-device-code': { request: LoginRequest; response: undefined };
+  /** The second step (a code) for the login waiting in the worker. */
+  'vault:login-continue': { request: { challenge: LoginChallenge }; response: VaultStatus };
+  /** A login waiting for its second step, so a reopened popup can carry on. */
+  'vault:pending-login': { request: undefined; response: PendingLoginView | null };
+  'vault:cancel-login': { request: undefined; response: undefined };
+  'vault:send-login-email': { request: undefined; response: undefined };
+  'vault:resend-device-code': { request: undefined; response: undefined };
+  /** Open the server's security key page or Duo in a tab; the tab finishes the login. */
+  'vault:two-factor-tab': {
+    request: { provider: TwoFactorProvider; remember: boolean };
+    response: undefined;
+  };
+  /** Whether this browser may log in with another device (it logged in to the account before). */
+  'vault:known-device': { request: { serverUrl: string; email: string }; response: boolean };
+  /** Log in with device: ask another device to approve; answers with the fingerprint phrase. */
+  'vault:device-login': { request: { serverUrl: string; email: string }; response: string };
+  /** Whether the other device approved yet: the new status, or null while waiting. */
+  'vault:device-login-check': { request: undefined; response: VaultStatus | null };
+  /** From the content script on the server's WebAuthn connector page. */
+  'two-factor:webauthn-result': {
+    request: { token: string; remember: boolean };
+    response: undefined;
+  };
   'vault:unlock': { request: { masterPassword: string }; response: VaultStatus };
   'vault:unlock-pin': { request: { pin: string }; response: VaultStatus };
   'pin:set': { request: { pin: string } & PinOptions; response: VaultStatus };
@@ -348,8 +384,16 @@ export type Envelope<T> =
 const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:status',
   'vault:login',
+  'vault:login-continue',
+  'vault:pending-login',
+  'vault:cancel-login',
   'vault:send-login-email',
   'vault:resend-device-code',
+  'vault:two-factor-tab',
+  'vault:known-device',
+  'vault:device-login',
+  'vault:device-login-check',
+  'two-factor:webauthn-result',
   'vault:unlock',
   'vault:unlock-pin',
   'pin:set',
@@ -422,6 +466,7 @@ const CONTENT_SCRIPT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>([
   'passkey:get',
   'passkey:create-options',
   'passkey:create',
+  'two-factor:webauthn-result',
 ]);
 
 /** Messages only the popup (an extension page) may send; content scripts are refused. */

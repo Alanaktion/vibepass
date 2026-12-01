@@ -1,5 +1,12 @@
-import { ApiClient, ApiError, ConflictError, TwoFactorRequiredError } from '../api';
 import {
+  ApiClient,
+  ApiError,
+  ConflictError,
+  NewDeviceVerificationError,
+  TwoFactorRequiredError,
+} from '../api';
+import {
+  AUTH_REQUEST_AUTHENTICATE_AND_UNLOCK,
   TwoFactorProvider,
   type CipherResponse,
   type DeviceInfo,
@@ -9,6 +16,10 @@ import {
 } from '../api/types';
 import { kdfFromWire } from '../api/client';
 import {
+  decryptAuthRequestKey,
+  fingerprintPhrase,
+  makeAccessCode,
+  makeAuthRequestKeys,
   decryptString,
   decryptUserKeyWithPassword,
   decryptUserKeyWithPin,
@@ -26,7 +37,6 @@ import {
   toBase64,
   unwrapKey,
   unwrapUserKey,
-  type LoginKeys,
   type SymmetricKey,
 } from '../crypto';
 import { CodedError } from '../shared/errors';
@@ -35,6 +45,7 @@ import { log } from '../shared/log';
 import {
   NO_PIN,
   type LoginRequest,
+  type PendingLoginView,
   type PinOptions,
   type SaveItemRequest,
   type VaultStatus,
@@ -46,6 +57,14 @@ import type { SearchIndex } from '../search';
 import type { LiveSyncTarget } from './live-sync';
 import type { CachedVault } from '../storage/vault-cache';
 import type { Account } from '../storage/account';
+import { PENDING_LOGIN_TTL_MS, type PendingLogin } from '../storage/pending-login';
+import {
+  WEBAUTHN_CONNECTOR,
+  duoAuthUrl,
+  duoResultFrom,
+  isConnectorPage,
+  webauthnConnectorUrl,
+} from './two-factor-tabs';
 import { activeOptions, HISTORY_LIMIT, type StoredGeneratorOptions } from '../storage/generator';
 import type { UnlockedSession } from '../storage/session';
 import {
@@ -111,6 +130,21 @@ export interface ServiceDeps {
     set(serverUrl: string, email: string, token: string | null): Promise<void>;
   };
   device: Omit<DeviceInfo, 'identifier'>;
+  /** A login waiting for its second step, kept across popup closes and worker restarts. */
+  pendingLogin: {
+    load(): Promise<PendingLogin | null>;
+    save(login: PendingLogin): Promise<void>;
+    clear(): Promise<void>;
+  };
+  /** Tabs for two-step login on the server's pages (WebAuthn, Duo). */
+  tabs?: {
+    open(url: string): Promise<number>;
+    close(tabId: number): Promise<void>;
+    /** Shown to the connector page as its parent; it only needs to be present. */
+    connectorParent: string;
+    /** Bring the popup back after a tab finished (or failed) the login. */
+    showPopup(): void;
+  };
   /** Whether the user turned on editing (Phase 2 writes ship behind this setting). */
   writesEnabled(): Promise<boolean>;
   /** Generator options and the encrypted history of generated passwords. */
@@ -222,76 +256,210 @@ export class VaultService {
     return { api, email, prelogin, salt, keys };
   }
 
+  /**
+   * Log in with the master password. When the server wants a second step, the login waits in
+   * the worker (see PendingLogin) and the error tells the popup which step to show; the popup
+   * then finishes it with continueLogin, a tab (WebAuthn, Duo), or not at all.
+   */
   async login(req: LoginRequest): Promise<VaultStatus> {
     await this.ready;
-    const generation = ++this.generation;
+    await this.clearPendingLogin();
     const { api, email, prelogin, salt, keys } = await this.loginKeys(req);
     try {
-      const token = await this.requestToken(api, email, keys, req.challenge);
-      const unlockData = token.UserDecryptionOptions?.MasterPasswordUnlock;
-      const protectedUserKey = unlockData?.MasterKeyEncryptedUserKey ?? token.Key;
-      if (!protectedUserKey) throw new Error('The server did not return an account key');
-      const userKey = await unwrapUserKey(protectedUserKey, keys.stretchedMasterKey);
-
-      if (req.challenge?.twoFactor?.remember && token.TwoFactorToken) {
-        await this.deps.remembered.set(
-          api.baseUrl,
-          email,
-          await encryptString(token.TwoFactorToken, keys.stretchedMasterKey),
-        );
-      }
-
-      const sync = await api.sync();
-      const account: Account = {
+      const pending: PendingLogin = {
         serverUrl: api.baseUrl,
         email,
-        userId: sync.profile.id,
-        salt: unlockData?.Salt ?? salt,
-        kdf: unlockData
-          ? kdfFromWire(
-              unlockData.Kdf.KdfType,
-              unlockData.Kdf.Iterations,
-              unlockData.Kdf.Memory,
-              unlockData.Kdf.Parallelism,
-            )
-          : prelogin.kdf,
-        protectedUserKey,
-        refreshToken: token.refresh_token
-          ? await encryptString(token.refresh_token, userKey)
-          : null,
+        createdAt: this.deps.now(),
+        step: 'two-factor',
+        credential: {
+          kind: 'password',
+          masterPasswordHash: keys.masterPasswordHash,
+          stretchedMasterKey: toBase64(keys.stretchedMasterKey),
+          kdf: prelogin.kdf,
+          salt,
+        },
       };
-      this.checkGeneration(generation);
-      await this.deps.account.save(account);
-      this.checkGeneration(generation);
-      this.vault.setAccount(account);
-      await this.startSession(userKey, token);
-      const revision = await this.tryRevision(api);
-      this.assertKey(userKey);
-      await this.applySync(sync, account, revision);
-      this.notify();
-      return this.vault.status();
+      return await this.attemptLogin(pending, req.challenge);
     } finally {
       keys.stretchedMasterKey.fill(0);
     }
   }
 
+  /** The second step for the login waiting in the worker: a code, or a new-device code. */
+  async continueLogin(challenge: LoginChallenge): Promise<VaultStatus> {
+    await this.ready;
+    return this.attemptLogin(await this.requirePendingLogin(), challenge);
+  }
+
+  /** What the popup should show for a login that is waiting for a second step, if any. */
+  async pendingLoginView(): Promise<PendingLoginView | null> {
+    await this.ready;
+    const pending = await this.loadPendingLogin();
+    if (!pending || this.vault.currentAccount) return null;
+    return {
+      step: pending.step,
+      serverUrl: pending.serverUrl,
+      email: pending.email,
+      details: pending.twoFactor?.details ?? null,
+      fingerprint: pending.credential.kind === 'device' ? pending.credential.fingerprint : null,
+      flowProvider: pending.flow?.provider ?? null,
+      error: pending.error ?? null,
+    };
+  }
+
+  /** Forget a login waiting for a second step (Start over, or a new login). */
+  async cancelLogin(): Promise<void> {
+    const pending = await this.loadPendingLogin();
+    await this.clearPendingLogin();
+    if (pending?.flow) await this.deps.tabs?.close(pending.flow.tabId).catch(() => undefined);
+  }
+
+  private pending: PendingLogin | null | undefined;
+
+  private async loadPendingLogin(): Promise<PendingLogin | null> {
+    if (this.pending === undefined) {
+      this.pending = await this.deps.pendingLogin.load().catch(() => null);
+    }
+    if (this.pending && this.deps.now() - this.pending.createdAt > PENDING_LOGIN_TTL_MS) {
+      await this.clearPendingLogin();
+    }
+    return this.pending;
+  }
+
+  private async requirePendingLogin(): Promise<PendingLogin> {
+    const pending = await this.loadPendingLogin();
+    if (!pending) throw new Error('That login took too long. Start again.');
+    return pending;
+  }
+
+  private async savePendingLogin(pending: PendingLogin): Promise<void> {
+    this.pending = pending;
+    await this.deps.pendingLogin.save(pending);
+  }
+
+  private async clearPendingLogin(): Promise<void> {
+    this.pending = null;
+    await this.deps.pendingLogin.clear();
+  }
+
+  /**
+   * One token request for a login. A second-step answer from the server is kept as the pending
+   * login and rethrown for the popup; success finishes the login and drops the pending one.
+   */
+  private async attemptLogin(
+    pending: PendingLogin,
+    challenge: LoginChallenge | undefined,
+  ): Promise<VaultStatus> {
+    const generation = ++this.generation;
+    const api = this.deps.createApi(pending.serverUrl);
+    let token: TokenResponse;
+    try {
+      token = await this.requestToken(api, pending, challenge);
+    } catch (error) {
+      if (error instanceof TwoFactorRequiredError) {
+        await this.savePendingLogin({
+          ...pending,
+          step: 'two-factor',
+          twoFactor: { details: error.details, params: error.params },
+          flow: null,
+          error: null,
+        });
+      } else if (error instanceof NewDeviceVerificationError) {
+        await this.savePendingLogin({ ...pending, step: 'new-device', flow: null, error: null });
+      }
+      throw error;
+    }
+    await this.clearPendingLogin();
+    return this.finishLogin(api, pending, token, challenge, generation);
+  }
+
+  private async finishLogin(
+    api: ApiClient,
+    pending: PendingLogin,
+    token: TokenResponse,
+    challenge: LoginChallenge | undefined,
+    generation: number,
+  ): Promise<VaultStatus> {
+    const { credential, email } = pending;
+    const unlockData = token.UserDecryptionOptions?.MasterPasswordUnlock;
+    const protectedUserKey = unlockData?.MasterKeyEncryptedUserKey ?? token.Key;
+    if (!protectedUserKey) throw new Error('The server did not return an account key');
+    let userKey: SymmetricKey;
+    if (credential.kind === 'password') {
+      const stretched = fromBase64(credential.stretchedMasterKey);
+      try {
+        userKey = await unwrapUserKey(protectedUserKey, stretched);
+        if (challenge?.twoFactor?.remember && token.TwoFactorToken) {
+          await this.deps.remembered.set(
+            api.baseUrl,
+            email,
+            await encryptString(token.TwoFactorToken, stretched),
+          );
+        }
+      } finally {
+        stretched.fill(0);
+      }
+    } else {
+      if (!credential.userKey) throw new Error('The other device has not approved this login');
+      userKey = fromBase64(credential.userKey);
+    }
+
+    const sync = await api.sync();
+    const account: Account = {
+      serverUrl: api.baseUrl,
+      email,
+      userId: sync.profile.id,
+      salt: unlockData?.Salt ?? credential.salt,
+      kdf: unlockData
+        ? kdfFromWire(
+            unlockData.Kdf.KdfType,
+            unlockData.Kdf.Iterations,
+            unlockData.Kdf.Memory,
+            unlockData.Kdf.Parallelism,
+          )
+        : credential.kdf,
+      protectedUserKey,
+      refreshToken: token.refresh_token ? await encryptString(token.refresh_token, userKey) : null,
+    };
+    this.checkGeneration(generation);
+    await this.deps.account.save(account);
+    this.checkGeneration(generation);
+    this.vault.setAccount(account);
+    await this.startSession(userKey, token);
+    const revision = await this.tryRevision(api);
+    this.assertKey(userKey);
+    await this.applySync(sync, account, revision);
+    this.notify();
+    return this.vault.status();
+  }
+
   /**
    * Password grant, with a remembered two-step token when we have one. If the server no longer
-   * accepts that token, forget it and let the user enter a code.
+   * accepts that token, forget it and let the user enter a code. A device login sends its
+   * access code and request id instead of the hash.
    */
   private async requestToken(
     api: ApiClient,
-    email: string,
-    keys: LoginKeys,
+    pending: PendingLogin,
     challenge: LoginChallenge | undefined,
   ): Promise<TokenResponse> {
+    const { credential, email } = pending;
     const device = { ...this.deps.device, identifier: await this.deps.account.deviceId() };
-    const base = { email, masterPasswordHash: keys.masterPasswordHash, device };
+    if (credential.kind === 'device') {
+      return api.login({
+        email,
+        masterPasswordHash: credential.accessCode,
+        authRequestId: credential.authRequestId,
+        device,
+        ...(challenge ? { challenge } : {}),
+      });
+    }
+    const base = { email, masterPasswordHash: credential.masterPasswordHash, device };
     if (!challenge?.twoFactor) {
       const wrapped = await this.deps.remembered.get(api.baseUrl, email);
-      const remembered = wrapped
-        ? await decryptString(wrapped, keys.stretchedMasterKey).catch(() => null)
-        : null;
+      const stretched = fromBase64(credential.stretchedMasterKey);
+      const remembered = wrapped ? await decryptString(wrapped, stretched).catch(() => null) : null;
+      stretched.fill(0);
       if (remembered) {
         try {
           return await api.login({
@@ -314,22 +482,196 @@ export class VaultService {
     return api.login(challenge ? { ...base, challenge } : base);
   }
 
-  /** Ask the server to email a two-step login code. */
-  async sendLoginEmail(req: LoginRequest): Promise<void> {
-    const { api, email, keys } = await this.loginKeys(req);
-    keys.stretchedMasterKey.fill(0);
-    await api.sendEmailLoginCode(
-      email,
-      keys.masterPasswordHash,
-      await this.deps.account.deviceId(),
-    );
+  /** Ask the server to email a two-step login code for the waiting login. */
+  async sendLoginEmail(): Promise<void> {
+    const { serverUrl, email, credential } = await this.requirePendingLogin();
+    const proof =
+      credential.kind === 'password'
+        ? { masterPasswordHash: credential.masterPasswordHash }
+        : { authRequestId: credential.authRequestId, authRequestAccessCode: credential.accessCode };
+    await this.deps
+      .createApi(serverUrl)
+      .sendEmailLoginCode(email, proof, await this.deps.account.deviceId());
   }
 
   /** Ask Bitwarden to email the new-device verification code again. */
-  async resendDeviceCode(req: LoginRequest): Promise<void> {
-    const { api, email, keys } = await this.loginKeys(req);
-    keys.stretchedMasterKey.fill(0);
-    await api.resendNewDeviceOtp(email, keys.masterPasswordHash);
+  async resendDeviceCode(): Promise<void> {
+    const { serverUrl, email, credential } = await this.requirePendingLogin();
+    if (credential.kind !== 'password') throw new Error('Log in with your master password');
+    await this.deps.createApi(serverUrl).resendNewDeviceOtp(email, credential.masterPasswordHash);
+  }
+
+  // --- Two-step login in a tab (WebAuthn, Duo) ---------------------------------------------
+
+  /** Open the security key page or Duo for the waiting login. The answer comes from that tab. */
+  async startBrowserTwoFactor(provider: TwoFactorProvider, remember: boolean): Promise<void> {
+    await this.ready;
+    const tabs = this.deps.tabs;
+    if (!tabs) throw new Error('This browser can’t open the two-step login page');
+    const pending = await this.requirePendingLogin();
+    if (pending.step !== 'two-factor' || !pending.twoFactor?.details.providers.includes(provider)) {
+      throw new Error('That two-step method isn’t available for this login');
+    }
+    const params = pending.twoFactor.params[String(provider)];
+    const url =
+      provider === TwoFactorProvider.WebAuthn
+        ? webauthnConnectorUrl(pending.serverUrl, params, tabs.connectorParent)
+        : duoAuthUrl(params);
+    if (pending.flow) await tabs.close(pending.flow.tabId).catch(() => undefined);
+    const tabId = await tabs.open(url);
+    await this.savePendingLogin({ ...pending, flow: { provider, tabId, remember }, error: null });
+  }
+
+  /**
+   * A tab moved or its page reported a result. Counts only for the tab we opened for the
+   * waiting login, on the server's own connector page; anything else is ignored.
+   *
+   * @param result for WebAuthn, the connector's message; for Duo, null (read from the URL)
+   */
+  async browserTwoFactorResult(
+    tabId: number,
+    url: string | undefined,
+    result: { token: string; remember: boolean } | null,
+  ): Promise<void> {
+    await this.ready;
+    const pending = await this.loadPendingLogin();
+    const flow = pending?.flow;
+    if (!pending || !flow || flow.tabId !== tabId) return;
+    let token: string | null;
+    let remember = flow.remember;
+    if (flow.provider === TwoFactorProvider.WebAuthn) {
+      if (!result || !isConnectorPage(url, pending.serverUrl, WEBAUTHN_CONNECTOR)) return;
+      token = result.token;
+      remember = result.remember;
+    } else {
+      token = duoResultFrom(url, pending.serverUrl);
+    }
+    if (!token) return;
+    const challenge = { twoFactor: { provider: flow.provider, token, remember } };
+    try {
+      await this.attemptLogin({ ...pending, flow: null }, challenge);
+      await this.deps.tabs?.close(tabId).catch(() => undefined);
+    } catch (error) {
+      const latest = await this.loadPendingLogin();
+      const message =
+        error instanceof TwoFactorRequiredError
+          ? 'That didn’t work. Try again.'
+          : error instanceof Error
+            ? error.message
+            : 'Login failed';
+      if (latest) await this.savePendingLogin({ ...latest, flow: null, error: message });
+    }
+    this.deps.tabs?.showPopup();
+  }
+
+  // --- Log in with device -----------------------------------------------------------------
+
+  /** Whether "log in with device" can work: this browser logged in to the account before. */
+  async knownDevice(serverUrl: string, email: string): Promise<boolean> {
+    const api = this.deps.createApi(serverUrl);
+    return api.knownDevice(email.trim(), await this.deps.account.deviceId()).catch(() => false);
+  }
+
+  /** Ask the account's logged-in devices to approve this login. Returns the fingerprint phrase. */
+  async startDeviceLogin(serverUrl: string, rawEmail: string): Promise<string> {
+    await this.ready;
+    await this.cancelLogin();
+    const api = this.deps.createApi(serverUrl);
+    const email = rawEmail.trim();
+    const prelogin = await api.prelogin(email);
+    const keys = await makeAuthRequestKeys();
+    const accessCode = makeAccessCode();
+    const device = { ...this.deps.device, identifier: await this.deps.account.deviceId() };
+    const request = await api
+      .createAuthRequest(
+        {
+          email,
+          publicKey: toBase64(keys.publicKey),
+          accessCode,
+          type: AUTH_REQUEST_AUTHENTICATE_AND_UNLOCK,
+        },
+        device,
+      )
+      .catch((error: unknown) => {
+        // Servers refuse requests from browsers that never logged in to the account, and say
+        // so in words that don't help ("AuthRequest doesn't exist").
+        if (error instanceof ApiError && error.status === 400) {
+          throw new Error(
+            'Log in with your master password on this browser once first. After that, you can approve logins from another device.',
+            { cause: error },
+          );
+        }
+        throw error;
+      });
+    const fingerprint = await fingerprintPhrase(email, keys.publicKey);
+    await this.savePendingLogin({
+      serverUrl: api.baseUrl,
+      email,
+      createdAt: this.deps.now(),
+      step: 'device-approval',
+      credential: {
+        kind: 'device',
+        authRequestId: request.id,
+        accessCode,
+        privateKey: toBase64(keys.privateKey),
+        userKey: null,
+        fingerprint,
+        kdf: prelogin.kdf,
+        salt: prelogin.salt ?? emailSalt(email),
+      },
+    });
+    keys.privateKey.fill(0);
+    return fingerprint;
+  }
+
+  /**
+   * Check once whether another device answered. Null while it hasn't; the popup asks again
+   * every few seconds while it's open.
+   */
+  async checkDeviceLogin(): Promise<VaultStatus | null> {
+    await this.ready;
+    const pending = await this.requirePendingLogin();
+    const { credential } = pending;
+    if (credential.kind !== 'device' || pending.step !== 'device-approval') return null;
+    const api = this.deps.createApi(pending.serverUrl);
+    let answer;
+    try {
+      answer = await api.authRequestStatus(
+        credential.authRequestId,
+        credential.accessCode,
+        this.deps.device.type,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        await this.clearPendingLogin();
+        throw new Error('This login request expired. Send a new one.', { cause: error });
+      }
+      throw error;
+    }
+    if (answer.requestApproved === false) {
+      await this.clearPendingLogin();
+      throw new Error('The login was denied on your other device.');
+    }
+    if (answer.requestApproved !== true || !answer.key) return null;
+    const privateKey = fromBase64(credential.privateKey);
+    let userKey: SymmetricKey;
+    try {
+      userKey = await decryptAuthRequestKey(answer.key, privateKey);
+    } catch (error) {
+      await this.clearPendingLogin();
+      throw new Error('Couldn’t read the approval from your other device. Send a new request.', {
+        cause: error,
+      });
+    } finally {
+      privateKey.fill(0);
+    }
+    return this.attemptLogin(
+      {
+        ...pending,
+        credential: { ...credential, privateKey: '', userKey: toBase64(userKey) },
+      },
+      undefined,
+    );
   }
 
   /** Unlock with the master password, offline: no server round trip before the vault shows. */
@@ -824,6 +1166,7 @@ export class VaultService {
     await this.ready;
     const account = this.vault.currentAccount;
     await this.lock();
+    await this.cancelLogin();
     if (account) {
       await this.deps.remembered.set(account.serverUrl, account.email, null);
       await this.deps.cache.clear(account.userId);

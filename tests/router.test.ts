@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHandlers } from '../src/background/handlers';
 import { createRouter } from '../src/background/router';
 import { KdfType } from '../src/crypto';
+import { TwoFactorProvider } from '../src/api/types';
 import { createSearchIndex } from '../src/search';
 import { createMessage, NO_PIN } from '../src/shared/messages';
 import { emptyVault } from '../src/vault/decrypt';
@@ -55,6 +56,36 @@ describe('background router', () => {
         contentScript,
       ),
     ).resolves.toEqual({ ok: true, data: undefined });
+  });
+
+  it('lets content scripts pass a security key answer, but not start or continue logins', async () => {
+    const { route } = setup();
+    const contentScript = {
+      id: EXT_ID,
+      url: 'https://vault.example.com/webauthn-fallback-connector.html',
+      tab: { id: 3, index: 0, highlighted: false, active: true, pinned: false, incognito: false },
+      frameId: 0,
+    };
+    // With no login waiting for that tab, the answer is ignored.
+    await expect(
+      route(
+        createMessage('two-factor:webauthn-result', { token: '{}', remember: false }),
+        contentScript,
+      ),
+    ).resolves.toEqual({ ok: true, data: undefined });
+    for (const message of [
+      createMessage('vault:pending-login', undefined),
+      createMessage('vault:device-login-check', undefined),
+      createMessage('vault:two-factor-tab', {
+        provider: TwoFactorProvider.WebAuthn,
+        remember: false,
+      }),
+    ]) {
+      await expect(route(message, contentScript)).resolves.toEqual({
+        ok: false,
+        error: 'Untrusted sender',
+      });
+    }
   });
 
   it('answers the inline menu only for a tab’s top frame', async () => {

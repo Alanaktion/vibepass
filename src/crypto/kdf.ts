@@ -62,7 +62,7 @@ export async function stretchMasterKey(masterKey: Uint8Array): Promise<Symmetric
 }
 
 /** HKDF-Expand (RFC 5869) with SHA-256 for a single 32-byte block: HMAC(prk, info || 0x01). */
-async function hkdfExpand(prk: Uint8Array, info: string): Promise<Uint8Array> {
+export async function hkdfExpand(prk: Uint8Array, info: string): Promise<Uint8Array> {
   const key = await globalThis.crypto.subtle.importKey(
     'raw',
     prk as Uint8Array<ArrayBuffer>,

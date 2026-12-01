@@ -3,6 +3,7 @@ import type { CipherResponse, SyncResponse } from '../src/api/types';
 import { VaultService, type ServiceDeps } from '../src/background/service';
 import type { SearchIndex } from '../src/search';
 import type { Account } from '../src/storage/account';
+import type { PendingLogin } from '../src/storage/pending-login';
 import { DEFAULT_GENERATOR, type StoredGeneratorOptions } from '../src/storage/generator';
 import type { UnlockedSession } from '../src/storage/session';
 import type { PinEnvelope, PinRecord } from '../src/storage/pin';
@@ -22,6 +23,19 @@ export interface FakeServer {
   twoFactor: boolean;
   /** Require Bitwarden's new-device verification (code 654321). */
   newDevice: boolean;
+  /**
+   * Two-step providers and their parameters (TwoFactorProviders2). Codes that pass: 123456 for
+   * 0 and 1, 'webauthn-ok' for 7, 'duo-code|duo-state' for 2 and 6.
+   */
+  twoFactorParams: Record<string, unknown>;
+  /** Log in with device: requests by id. Set `answer` to approve or deny one. */
+  authRequests: Map<
+    string,
+    {
+      body: Record<string, unknown>;
+      answer: { requestApproved: boolean; key: string | null } | null;
+    }
+  >;
   /** Sync response to serve (defaults to the fixture's). */
   sync: SyncResponse;
   /** Extra routes: path -> response. */
@@ -44,6 +58,8 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
     revision: 1_700_000_000_000,
     twoFactor: false,
     newDevice: false,
+    twoFactorParams: { '0': null, '1': { Email: 'a***@example.com' } },
+    authRequests: new Map(),
     sync: fixture.sync,
     routes: new Map(),
     forms: [],
@@ -55,6 +71,25 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
       const route = server.routes.get(path);
       if (route) return Promise.resolve(route());
       const method = init?.method ?? 'GET';
+      if (path === '/api/auth-requests' && method === 'POST') {
+        const body = JSON.parse(init!.body as string) as Record<string, unknown>;
+        const id = `request-${String(server.authRequests.size + 1)}`;
+        server.authRequests.set(id, { body, answer: null });
+        return Promise.resolve(json(200, { id, requestApproved: null }));
+      }
+      const answerPath = /^\/api\/auth-requests\/([^/]+)\/response$/.exec(path);
+      if (answerPath && method === 'GET') {
+        const request = server.authRequests.get(answerPath[1]!);
+        const code = new URL(url).searchParams.get('code');
+        if (!request || request.body.accessCode !== code) return Promise.resolve(json(404, {}));
+        return Promise.resolve(
+          json(200, {
+            id: answerPath[1],
+            requestApproved: request.answer?.requestApproved ?? null,
+            key: request.answer?.key ?? null,
+          }),
+        );
+      }
       if (method !== 'GET' && path.startsWith('/api/')) {
         return Promise.resolve(writeRoute(server, method, path, init?.body));
       }
@@ -85,7 +120,13 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
             }),
           );
         }
-        if (form.get('password') !== fixture.masterPasswordHash) {
+        const authRequest = form.get('authRequest');
+        const deviceLogin = authRequest ? server.authRequests.get(authRequest) : undefined;
+        const passwordOk = deviceLogin
+          ? deviceLogin.answer?.requestApproved === true &&
+            deviceLogin.body.accessCode === form.get('password')
+          : form.get('password') === fixture.masterPasswordHash;
+        if (!passwordOk) {
           return Promise.resolve(
             json(400, {
               error: 'invalid_grant',
@@ -104,14 +145,16 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
           const ok =
             (provider === '0' && token === '123456') ||
             (provider === '1' && token === '123456') ||
+            (provider === '7' && token === 'webauthn-ok') ||
+            ((provider === '2' || provider === '6') && token === 'duo-code|duo-state') ||
             (provider === '5' && token === 'remember-1');
           if (!ok) {
             return Promise.resolve(
               json(400, {
                 error: 'invalid_grant',
                 error_description: 'Two factor required.',
-                TwoFactorProviders: [0, 1],
-                TwoFactorProviders2: { '0': null, '1': { Email: 'a***@example.com' } },
+                TwoFactorProviders: Object.keys(server.twoFactorParams).map(Number),
+                TwoFactorProviders2: server.twoFactorParams,
               }),
             );
           }
@@ -305,7 +348,14 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pinSession: PinEnvelope | null;
     biometric: BiometricRecord | null;
     biometricGate: BiometricGate | null;
+    pendingLogin: PendingLogin | null;
+    /** Tabs the service opened (url), and closed (id). */
+    opened: string[];
+    closed: number[];
+    popupShown: number;
   };
+  /** Move the clock forward. */
+  advance(ms: number): void;
 } {
   const stored = {
     account: null as Account | null,
@@ -319,6 +369,10 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pinSession: null as PinEnvelope | null,
     biometric: null as BiometricRecord | null,
     biometricGate: null as BiometricGate | null,
+    pendingLogin: null as PendingLogin | null,
+    opened: [] as string[],
+    closed: [] as number[],
+    popupShown: 0,
   };
   let now = Date.parse('2026-11-25T00:00:00Z');
   return {
@@ -328,6 +382,28 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
         { baseUrl: serverUrl },
         server?.fetch ?? (() => Promise.reject(new TypeError('offline'))),
       ),
+    pendingLogin: {
+      load: () => Promise.resolve(stored.pendingLogin && structuredClone(stored.pendingLogin)),
+      save: (login) => {
+        stored.pendingLogin = structuredClone(login);
+        return Promise.resolve();
+      },
+      clear: () => {
+        stored.pendingLogin = null;
+        return Promise.resolve();
+      },
+    },
+    tabs: {
+      open: (url) => Promise.resolve(stored.opened.push(url) + 100),
+      close: (tabId) => {
+        stored.closed.push(tabId);
+        return Promise.resolve();
+      },
+      connectorParent: 'chrome-extension://test/popup/index.html',
+      showPopup: () => {
+        stored.popupShown++;
+      },
+    },
     account: {
       load: () => Promise.resolve(stored.account),
       save: (a) => {
@@ -429,10 +505,19 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
       },
     },
     now: () => (now += 1000),
+    advance: (ms) => {
+      now += ms;
+    },
   };
 }
 
-export function createTestService(vault: VaultState, search: SearchIndex, server?: FakeServer) {
-  const deps = memoryDeps(server);
+export function createTestService(
+  vault: VaultState,
+  search: SearchIndex,
+  server?: FakeServer,
+  /** Share storage with another service, as a restarted worker would. */
+  existing?: ReturnType<typeof memoryDeps>,
+) {
+  const deps = existing ?? memoryDeps(server);
   return { service: new VaultService(vault, search, deps), deps };
 }

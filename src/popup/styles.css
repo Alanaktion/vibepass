@@ -853,3 +853,16 @@ button.icon-button[aria-pressed='true'] svg {
   flex-basis: 0;
   min-width: 0;
 }
+
+/* Log in with device: the phrase both devices show, easy to compare word by word. */
+.fingerprint {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}

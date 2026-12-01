@@ -36,13 +36,25 @@ export async function clearAccount(): Promise<void> {
   await browser.storage.local.remove(ACCOUNT_KEY);
 }
 
-/** A stable random id for this install, sent as the device identifier at login. */
-export async function deviceId(): Promise<string> {
-  const stored = (await browser.storage.local.get(DEVICE_KEY))[DEVICE_KEY] as string | undefined;
-  if (stored) return stored;
-  const id = crypto.randomUUID();
-  await browser.storage.local.set({ [DEVICE_KEY]: id });
-  return id;
+let deviceIdLoad: Promise<string> | null = null;
+
+/**
+ * A stable random id for this install, sent as the device identifier at login. Servers only
+ * take "log in with device" requests from ids they've seen, so concurrent first calls must not
+ * make two different ids.
+ */
+export function deviceId(): Promise<string> {
+  deviceIdLoad ??= (async () => {
+    const stored = (await browser.storage.local.get(DEVICE_KEY))[DEVICE_KEY] as string | undefined;
+    if (stored) return stored;
+    const id = crypto.randomUUID();
+    await browser.storage.local.set({ [DEVICE_KEY]: id });
+    return id;
+  })().catch((error: unknown) => {
+    deviceIdLoad = null;
+    throw error;
+  });
+  return deviceIdLoad;
 }
 
 const REMEMBER_KEY = 'encryptedTwoFactorRemember';

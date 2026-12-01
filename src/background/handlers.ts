@@ -111,9 +111,25 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       return status;
     },
     'vault:login': (request) => service.login(request),
-    'vault:send-login-email': (request) => service.sendLoginEmail(request).then(() => undefined),
-    'vault:resend-device-code': (request) =>
-      service.resendDeviceCode(request).then(() => undefined),
+    'vault:login-continue': ({ challenge }) => service.continueLogin(challenge),
+    'vault:pending-login': () => service.pendingLoginView(),
+    'vault:cancel-login': () => service.cancelLogin().then(() => undefined),
+    'vault:send-login-email': () => service.sendLoginEmail().then(() => undefined),
+    'vault:resend-device-code': () => service.resendDeviceCode().then(() => undefined),
+    'vault:two-factor-tab': ({ provider, remember }) =>
+      service.startBrowserTwoFactor(provider, remember).then(() => undefined),
+    'vault:known-device': ({ serverUrl, email }) => service.knownDevice(serverUrl, email),
+    'vault:device-login': ({ serverUrl, email }) => service.startDeviceLogin(serverUrl, email),
+    'vault:device-login-check': () => service.checkDeviceLogin(),
+    'two-factor:webauthn-result': async ({ token, remember }, sender) => {
+      // Only the top frame of a tab; the service checks it's the tab and page it opened.
+      if (sender.tab?.id === undefined || (sender.frameId ?? 0) !== 0) return;
+      if (typeof token !== 'string' || token.length > 20_000) return;
+      await service.browserTwoFactorResult(sender.tab.id, sender.url, {
+        token,
+        remember: (remember as unknown) === true,
+      });
+    },
     'vault:unlock': ({ masterPassword }) => service.unlock(masterPassword),
     'vault:unlock-pin': ({ pin }) => service.unlockWithPin(pin),
     'pin:set': ({ pin, afterRestart, reprompt }) => service.setPin(pin, { afterRestart, reprompt }),

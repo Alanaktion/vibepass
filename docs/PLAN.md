@@ -157,8 +157,9 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >     about 0.3 s from a change on another device; 5-minute polling stays as the fallback.
 >     `scripts/dev/live-sync-check.mjs` passes 7/7 on Vaultwarden 1.37.5, including a worker
 >     restart. Not yet checked against self-hosted Bitwarden or live in Firefox.
->   - **WebAuthn and Duo two-step login.** Authenticator, email, and YubiKey OTP work; the
->     others need a browser flow on the vault's origin. The popup says so plainly.
+>   - ~~**WebAuthn and Duo two-step login.**~~ Done 2026-12-01 with log in with device
+>     ([ADR 0006](adr/0006-two-step-login-in-tabs.md)): security keys on the server's own
+>     connector page, Duo's Universal Prompt, and approval from another device.
 >   - **Equivalent domains** (google.com and youtube.com as one login) are not applied yet.
 >   - **Corpus pass rate** (top 50 sites) needs the page corpus, which doesn't exist yet.
 > - Still open from Phase 0: a live check against self-hosted Bitwarden, Firefox for the new

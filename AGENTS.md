@@ -30,8 +30,8 @@ status notes current when you finish a milestone.
 | Later            | Passkeys, cards/identities, Safari, etc. | Basic passkeys; card and identity editing and form fill    |
 
 Known gaps carried forward: a live check against self-hosted Bitwarden, Firefox live testing of
-autofill, editing, passkeys, and live sync, WebAuthn and Duo
-two-step login, and expanding the autofill corpus beyond the first three forms.
+autofill, editing, passkeys, and live sync, a live Duo check, and expanding the autofill
+corpus beyond the first three forms.
 
 Autofill on awkward sites: don't reverse-engineer a site first. Check Bitwarden's
 [Map the Web](https://github.com/bitwarden/map-the-web) (refresh `src/data/` with
@@ -168,6 +168,10 @@ These are not style preferences. A change that breaks one is a bug.
   encrypted with the user key; the PIN-wrapped user key stays in `storage.session` unless the
   user chose PIN unlock across restarts. Every PIN attempt is counted before the KDF runs, and
   after five wrong ones the PIN-wrapped key is deleted until the master password is entered.
+- Two-step login ([ADR 0006](docs/adr/0006-two-step-login-in-tabs.md)): a login waiting for its
+  second step lives in the worker and `storage.session` only (hash and stretched key, or the
+  device request's keys; never the password), for at most 15 minutes. Security key and Duo
+  answers count only from the tab the worker opened, on the server's own connector page.
 - Biometric unlock: WebAuthn runs only in Vibepass's own extension window, never the popup or a
   page, with the vault server's host as RP id when it has one (ADR 0005); the worker sends the request over a port only that window can open, and takes the answer
   (PRF output) only in a one-shot message from that window's URL, also in a restarted worker
@@ -246,6 +250,9 @@ node scripts/dev/form-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/frame-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/biometric-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/live-sync-check.mjs http://127.0.0.1:8000 live@example.test
+# Security keys need a secure origin matching the server's DOMAIN: run Vaultwarden with
+# -e DOMAIN=http://localhost:8000 and use a fresh account (it turns on WebAuthn two-step login).
+node scripts/dev/two-factor-check.mjs http://localhost:8000 fresh@example.test
 ```
 
 See the README for the full Docker command. Vaultwarden rate-limits logins (about 10 a minute),

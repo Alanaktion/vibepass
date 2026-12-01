@@ -31,6 +31,22 @@ export interface PasswordTokenRequest {
   masterPasswordHash: string;
   device: DeviceInfo;
   challenge?: LoginChallenge;
+  /** Log in with device: the approved auth request's id (the hash is then its access code). */
+  authRequestId?: string;
+}
+
+/** Bitwarden auth request types. Vibepass only asks to log in and unlock. */
+export const AUTH_REQUEST_AUTHENTICATE_AND_UNLOCK = 0;
+
+/** A "log in with device" request as the server returns it. */
+export interface AuthRequestResponse {
+  id: string;
+  /** The user key encrypted to our public key, once approved. */
+  key?: string | null;
+  /** null until answered, then true or false. */
+  requestApproved?: boolean | null;
+  responseDate?: string | null;
+  creationDate?: string;
 }
 
 export interface MasterPasswordUnlockData {

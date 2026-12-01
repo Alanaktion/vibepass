@@ -21,6 +21,7 @@ import {
 } from '../storage/account';
 import { generatorStore } from '../storage/generator';
 import { sessionStore } from '../storage/session';
+import { pendingLoginStore } from '../storage/pending-login';
 import { pinStore } from '../storage/pin';
 import { biometricStore } from '../storage/biometric';
 import { askBiometric, listenForBiometricAnswers } from './biometric';
@@ -54,6 +55,21 @@ const service = new VaultService(vault, search, {
   cache: vaultCache,
   remembered: rememberedTwoFactor,
   device: __BROWSER__ === 'firefox' ? { type: 3, name: 'firefox' } : { type: 2, name: 'chrome' },
+  pendingLogin: pendingLoginStore,
+  tabs: {
+    open: async (url) => {
+      const tab = await browser.tabs.create({ url, active: true });
+      if (tab.id === undefined) throw new Error('Could not open a tab');
+      return tab.id;
+    },
+    close: async (tabId) => {
+      await browser.tabs.remove(tabId);
+    },
+    connectorParent: browser.runtime.getURL('popup/index.html'),
+    showPopup: () => {
+      void browser.action.openPopup().catch(() => undefined);
+    },
+  },
   writesEnabled: async () => (await settings()).allowEdits,
   generator: generatorStore,
   pin: pinStore,
@@ -190,6 +206,11 @@ self.addEventListener('unhandledrejection', (event) => {
 // The biometric window's answers, including ones for a request a stopped worker started.
 listenForBiometricAnswers(finishBiometricFor(service, undefined, { restarted: true }), () => {
   void browser.action.openPopup().catch(() => undefined);
+});
+// Duo sends the tab Vibepass opened back to the server's redirect page; the service takes the
+// code from the URL (it sees URLs only on hosts Vibepass may access, which include the server).
+browser.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.url) void service.browserTwoFactorResult(tabId, change.url, null);
 });
 // Frames registered for autofill belong to the tab; forget them with it.
 browser.tabs.onRemoved.addListener((tabId) => {

@@ -226,7 +226,8 @@ try {
     );
     check('logout forgets the remembered browser', third.code === 'two-factor-required');
   }
-} catch {
+} catch (e) {
+  console.error(e);
   check('unexpected error', false);
 } finally {
   await context.close();

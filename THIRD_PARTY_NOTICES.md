@@ -21,6 +21,13 @@ Bitwarden Inc.
   rules; `src/data/forms-map.json` is the login-related part of Map the Web's forms map,
   bundled in the content script.
 
+## EFF long word list (fingerprint phrases)
+
+- License: CC BY 3.0 US. Electronic Frontier Foundation, https://www.eff.org/dice
+- Use: `src/crypto/wordlist.ts`, in the order Bitwarden's clients use for fingerprint phrases
+  (taken from the official web vault build), so "log in with device" shows the same phrase as
+  Bitwarden's apps. Bitwarden's SDK ships the same list for its passphrase generator.
+
 ## Apple password-manager-resources
 
 - License: MIT. Copyright 2020 - 2026 Apple Inc. Permission is hereby granted, free of charge,

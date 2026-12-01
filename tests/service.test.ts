@@ -8,6 +8,20 @@ import { CipherType } from '../src/vault/types';
 import { officialVaults } from './fixtures';
 import { ORG_CIPHER_ID, orgVault } from './fixtures/org';
 import { createTestService, fakeServer } from './helpers';
+import { decryptUserKeyWithPassword, fingerprintPhrase, fromBase64, sdk } from '../src/crypto';
+import { kdfFromWire } from '../src/api/client';
+
+/** The fixture's user key, as the approving device would hold it. */
+async function fixtureUserKey() {
+  const unlock = fixture.sync.userDecryption!.masterPasswordUnlock!;
+  const k = unlock.kdf;
+  return decryptUserKeyWithPassword(
+    unlock.masterKeyEncryptedUserKey,
+    fixture.password,
+    unlock.salt,
+    kdfFromWire(k.kdfType, k.iterations, k.memory, k.parallelism),
+  );
+}
 
 const fixture = officialVaults.pbkdf2;
 const SERVER = 'https://vault.example.com/';
@@ -260,8 +274,9 @@ describe('two-step login', () => {
     expect(status.state).toBe('unlocked');
   });
 
-  it('asks the server to email a code', async () => {
+  it('asks the server to email a code for the waiting login', async () => {
     const { service, server } = setup();
+    server.twoFactor = true;
     let body: unknown;
     server.routes.set(
       '/api/two-factor/send-email-login',
@@ -272,12 +287,255 @@ describe('two-step login', () => {
       if (url.endsWith('/send-email-login')) body = JSON.parse(init!.body as string);
       return original(url, init);
     };
-    await service.sendLoginEmail(LOGIN);
+    expect(await codeOf(service.sendLoginEmail())).toBe('That login took too long. Start again.');
+    expect(await codeOf(service.login(LOGIN))).toBe('two-factor-required');
+    await service.sendLoginEmail();
     expect(body).toEqual({
       email: fixture.email,
       masterPasswordHash: fixture.masterPasswordHash,
       deviceIdentifier: '00000000-0000-4000-8000-000000000000',
     });
+  });
+
+  it('keeps the waiting login in the worker, so a reopened popup can finish it', async () => {
+    const { service, server, deps, vault, search } = setup();
+    server.twoFactor = true;
+    expect(await codeOf(service.login(LOGIN))).toBe('two-factor-required');
+    expect(deps.stored.pendingLogin).toMatchObject({ step: 'two-factor', email: fixture.email });
+    // Never the master password itself.
+    expect(JSON.stringify(deps.stored.pendingLogin)).not.toContain(fixture.password);
+
+    // A restarted worker reads it back from session storage.
+    const restarted = createTestService(vault, search, server, deps).service;
+    expect(await restarted.pendingLoginView()).toMatchObject({
+      step: 'two-factor',
+      serverUrl: 'https://vault.example.com',
+      details: { providers: [0, 1] },
+      error: null,
+    });
+    expect(
+      await codeOf(
+        restarted.continueLogin({
+          twoFactor: {
+            provider: TwoFactorProvider.Authenticator,
+            token: '000000',
+            remember: false,
+          },
+        }),
+      ),
+    ).toBe('two-factor-required');
+    const status = await restarted.continueLogin({
+      twoFactor: { provider: TwoFactorProvider.Authenticator, token: '123456', remember: false },
+    });
+    expect(status.state).toBe('unlocked');
+    expect(deps.stored.pendingLogin).toBeNull();
+    expect(await restarted.pendingLoginView()).toBeNull();
+  });
+
+  it('drops a waiting login after 15 minutes, and on start over', async () => {
+    const { service, server, deps } = setup();
+    server.twoFactor = true;
+    await codeOf(service.login(LOGIN));
+    deps.advance(16 * 60_000);
+    expect(await service.pendingLoginView()).toBeNull();
+    await codeOf(service.login(LOGIN));
+    await service.cancelLogin();
+    expect(deps.stored.pendingLogin).toBeNull();
+  });
+
+  it('continues a new-device verification from the waiting login', async () => {
+    const { service, server } = setup();
+    server.newDevice = true;
+    expect(await codeOf(service.login(LOGIN))).toBe('new-device-verification');
+    expect(await service.pendingLoginView()).toMatchObject({ step: 'new-device' });
+    expect((await service.continueLogin({ newDeviceOtp: '654321' })).state).toBe('unlocked');
+  });
+});
+
+describe('two-step login in a tab', () => {
+  const WEBAUTHN_OPTIONS = {
+    challenge: 'Y2hhbGxlbmdl',
+    rpId: 'vault.example.com',
+    allowCredentials: [{ type: 'public-key', id: 'a2V5' }],
+    userVerification: 'discouraged',
+  };
+  const CONNECTOR = 'https://vault.example.com/webauthn-fallback-connector.html?data=x';
+  const DUO_AUTH = 'https://api-1234abcd.duosecurity.com/oauth/v1/authorize?client_id=x';
+
+  async function waiting(params: Record<string, unknown>) {
+    const ctx = setup();
+    ctx.server.twoFactor = true;
+    ctx.server.twoFactorParams = params;
+    expect(await codeOf(ctx.service.login(LOGIN))).toBe('two-factor-required');
+    return ctx;
+  }
+
+  it('reads a security key on the server’s own page and finishes there', async () => {
+    const { service, deps, server } = await waiting({ '7': WEBAUTHN_OPTIONS, '0': null });
+    await service.startBrowserTwoFactor(TwoFactorProvider.WebAuthn, false);
+    const opened = new URL(deps.stored.opened[0]!);
+    expect(opened.origin + opened.pathname).toBe(
+      'https://vault.example.com/webauthn-fallback-connector.html',
+    );
+    expect(opened.searchParams.get('v')).toBe('2');
+    const data = JSON.parse(atob(opened.searchParams.get('data')!)) as { data: string };
+    expect(JSON.parse(data.data)).toEqual(WEBAUTHN_OPTIONS);
+    // The view says which method the tab runs; the options themselves stay in the worker.
+    const view = await service.pendingLoginView();
+    expect(view).toMatchObject({ flowProvider: TwoFactorProvider.WebAuthn });
+    expect(JSON.stringify(view)).not.toContain('Y2hhbGxlbmdl');
+
+    const answer = { token: 'webauthn-ok', remember: true };
+    // Another tab, or the right tab on another page, doesn't count.
+    await service.browserTwoFactorResult(999, CONNECTOR, answer);
+    await service.browserTwoFactorResult(
+      101,
+      'https://evil.example/webauthn-fallback-connector.html',
+      answer,
+    );
+    expect((await service.status()).state === 'unlocked').toBe(false);
+
+    await service.browserTwoFactorResult(101, CONNECTOR, answer);
+    expect((await service.status()).state === 'unlocked').toBe(true);
+    expect(server.forms.at(-1)?.get('twoFactorProvider')).toBe('7');
+    expect(server.forms.at(-1)?.get('twoFactorRemember')).toBe('1');
+    expect(deps.stored.closed).toEqual([101]);
+    expect(deps.stored.popupShown).toBe(1);
+    expect(deps.stored.pendingLogin).toBeNull();
+  });
+
+  it('keeps the login waiting with an error when the key is refused', async () => {
+    const { service, deps } = await waiting({ '7': WEBAUTHN_OPTIONS });
+    await service.startBrowserTwoFactor(TwoFactorProvider.WebAuthn, false);
+    await service.browserTwoFactorResult(101, CONNECTOR, { token: 'wrong', remember: false });
+    expect((await service.status()).state === 'unlocked').toBe(false);
+    expect(await service.pendingLoginView()).toMatchObject({
+      step: 'two-factor',
+      error: 'That didn’t work. Try again.',
+      flowProvider: null,
+    });
+    expect(deps.stored.popupShown).toBe(1);
+  });
+
+  it('opens Duo and takes the code from the server’s redirect page', async () => {
+    const { service, deps, server } = await waiting({ '2': { Host: 'x', AuthUrl: DUO_AUTH } });
+    await service.startBrowserTwoFactor(TwoFactorProvider.Duo, true);
+    expect(deps.stored.opened).toEqual([DUO_AUTH]);
+    // Duo's own pages pass by first.
+    await service.browserTwoFactorResult(101, DUO_AUTH, null);
+    expect((await service.status()).state === 'unlocked').toBe(false);
+    await service.browserTwoFactorResult(
+      101,
+      'https://vault.example.com/duo-redirect-connector.html?client=browser&code=duo-code&state=duo-state',
+      null,
+    );
+    expect((await service.status()).state === 'unlocked').toBe(true);
+    expect(server.forms.at(-1)?.get('twoFactorToken')).toBe('duo-code|duo-state');
+    expect(server.forms.at(-1)?.get('twoFactorRemember')).toBe('1');
+  });
+
+  it('refuses Duo addresses that aren’t Duo’s, and the old Duo prompt', async () => {
+    const evil = await waiting({
+      '2': { AuthUrl: 'https://api-1.duosecurity.com.evil.example/oauth/v1/authorize' },
+    });
+    expect(await codeOf(evil.service.startBrowserTwoFactor(TwoFactorProvider.Duo, false))).toBe(
+      'The server sent an unusable Duo address',
+    );
+    const old = await waiting({ '2': { Host: 'api-1.duosecurity.com', Signature: 'sig' } });
+    expect(await codeOf(old.service.startBrowserTwoFactor(TwoFactorProvider.Duo, false))).toMatch(
+      /old Duo prompt/,
+    );
+    expect(old.deps.stored.opened).toEqual([]);
+  });
+
+  it('only opens methods the account has', async () => {
+    const { service } = await waiting({ '0': null });
+    expect(await codeOf(service.startBrowserTwoFactor(TwoFactorProvider.WebAuthn, false))).toBe(
+      'That two-step method isn’t available for this login',
+    );
+  });
+});
+
+describe('log in with device', () => {
+  async function approve(server: ReturnType<typeof setup>['server'], approved = true) {
+    const [, request] = [...server.authRequests][0]!;
+    const crypto = await sdk();
+    const userKey = await fixtureUserKey();
+    const key = crypto.encapsulate_key_unsigned(
+      userKey,
+      fromBase64(request.body.publicKey as string),
+    );
+    request.answer = { requestApproved: approved, key: approved ? key : null };
+  }
+
+  it('waits for another device, then logs in with the key it sent', async () => {
+    const { service, server, deps } = setup();
+    const phrase = await service.startDeviceLogin(SERVER, fixture.email);
+    expect(phrase.split('-')).toHaveLength(5);
+    const [, request] = [...server.authRequests][0]!;
+    expect(request.body).toMatchObject({
+      email: fixture.email,
+      type: 0,
+      deviceIdentifier: '00000000-0000-4000-8000-000000000000',
+    });
+    expect(request.body.accessCode).toMatch(/^[A-Za-z0-9]{25}$/);
+    expect(
+      await fingerprintPhrase(fixture.email, fromBase64(request.body.publicKey as string)),
+    ).toBe(phrase);
+    expect(await service.pendingLoginView()).toMatchObject({
+      step: 'device-approval',
+      fingerprint: phrase,
+    });
+
+    expect(await service.checkDeviceLogin()).toBeNull();
+    await approve(server);
+    const status = await service.checkDeviceLogin();
+    expect(status?.state).toBe('unlocked');
+    const form = server.forms.at(-1)!;
+    expect(form.get('authRequest')).toBe('request-1');
+    expect(form.get('password')).toBe(request.body.accessCode);
+    expect(deps.stored.pendingLogin).toBeNull();
+
+    // The master password still unlocks later: the account kept the protected key and KDF.
+    await service.lock();
+    expect((await service.unlock(fixture.password)).state).toBe('unlocked');
+  });
+
+  it('explains that the browser must have logged in before', async () => {
+    const { service, server } = setup();
+    server.routes.set(
+      '/api/auth-requests',
+      () => new Response(JSON.stringify({ message: "AuthRequest doesn't exist" }), { status: 400 }),
+    );
+    expect(await codeOf(service.startDeviceLogin(SERVER, fixture.email))).toMatch(
+      /master password on this browser once first/,
+    );
+    server.routes.set('/api/devices/knowndevice', () => new Response('true', { status: 200 }));
+    expect(await service.knownDevice(SERVER, fixture.email)).toBe(true);
+    server.routes.set('/api/devices/knowndevice', () => new Response('false', { status: 200 }));
+    expect(await service.knownDevice(SERVER, fixture.email)).toBe(false);
+  });
+
+  it('stops when the other device denies the request', async () => {
+    const { service, server } = setup();
+    await service.startDeviceLogin(SERVER, fixture.email);
+    await approve(server, false);
+    expect(await codeOf(service.checkDeviceLogin())).toBe(
+      'The login was denied on your other device.',
+    );
+    expect(await service.pendingLoginView()).toBeNull();
+  });
+
+  it('asks for two-step login after approval when the server wants it', async () => {
+    const { service, server } = setup();
+    server.twoFactor = true;
+    await service.startDeviceLogin(SERVER, fixture.email);
+    await approve(server);
+    expect(await codeOf(service.checkDeviceLogin())).toBe('two-factor-required');
+    const status = await service.continueLogin({
+      twoFactor: { provider: TwoFactorProvider.Authenticator, token: '123456', remember: false },
+    });
+    expect(status.state).toBe('unlocked');
   });
 });
 

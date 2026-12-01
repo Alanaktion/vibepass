@@ -3,6 +3,8 @@ import type { ErrorCode } from '../shared/errors';
 import {
   TwoFactorProvider,
   type AttachmentResponse,
+  type AuthRequestResponse,
+  type DeviceInfo,
   type CipherResponse,
   type FolderRequest,
   type FolderResponse,
@@ -37,10 +39,21 @@ export class TwoFactorRequiredError extends ApiError {
   readonly code: ErrorCode = 'two-factor-required';
   readonly details: TwoFactorDetails;
 
-  constructor(providers: TwoFactorProvider[], emailHint: string | null = null) {
+  /**
+   * The server's parameters per provider (`TwoFactorProviders2`): WebAuthn's assertion options,
+   * Duo's AuthUrl. Kept in the worker; only `details` goes to the popup.
+   */
+  readonly params: Record<string, unknown>;
+
+  constructor(
+    providers: TwoFactorProvider[],
+    emailHint: string | null = null,
+    params: Record<string, unknown> = {},
+  ) {
     super('Enter your two-step login code', 400);
     this.name = 'TwoFactorRequiredError';
     this.details = { providers, emailHint };
+    this.params = params;
   }
 
   get providers(): TwoFactorProvider[] {
@@ -122,6 +135,7 @@ export class ApiClient {
     masterPasswordHash,
     device,
     challenge,
+    authRequestId,
   }: PasswordTokenRequest): Promise<TokenResponse> {
     const form = new URLSearchParams({
       grant_type: 'password',
@@ -139,6 +153,7 @@ export class ApiClient {
       form.set('twoFactorRemember', challenge.twoFactor.remember ? '1' : '0');
     }
     if (challenge?.newDeviceOtp) form.set('newDeviceOtp', challenge.newDeviceOtp.trim());
+    if (authRequestId) form.set('authRequest', authRequestId);
     const token = await this.json<TokenResponse>(`${this.identityUrl}/connect/token`, {
       method: 'POST',
       headers: {
@@ -166,17 +181,67 @@ export class ApiClient {
     return token;
   }
 
-  /** Ask the server to email a two-step login code. Needs the login hash, like the token call. */
+  /**
+   * Ask the server to email a two-step login code. Needs the login hash, like the token call, or
+   * an approved auth request's id and access code.
+   */
   async sendEmailLoginCode(
     email: string,
-    masterPasswordHash: string,
+    proof:
+      { masterPasswordHash: string } | { authRequestId: string; authRequestAccessCode: string },
     deviceIdentifier: string,
   ): Promise<void> {
     await this.request(`${this.apiUrl}/two-factor/send-email-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, masterPasswordHash, deviceIdentifier }),
+      body: JSON.stringify({ email, ...proof, deviceIdentifier }),
     });
+  }
+
+  /**
+   * Whether this browser logged in to the account before. Servers only take device login
+   * requests from known devices, so the popup offers it only then.
+   */
+  async knownDevice(email: string, deviceIdentifier: string): Promise<boolean> {
+    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(email)))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const body = await this.json<unknown>(`${this.apiUrl}/devices/knowndevice`, {
+      headers: { 'X-Request-Email': encoded, 'X-Device-Identifier': deviceIdentifier },
+    });
+    return body === true;
+  }
+
+  /** Start "log in with device": ask the account's logged-in devices to approve this one. */
+  async createAuthRequest(
+    body: { email: string; publicKey: string; accessCode: string; type: number },
+    device: DeviceInfo,
+  ): Promise<AuthRequestResponse> {
+    return this.json<AuthRequestResponse>(`${this.apiUrl}/auth-requests`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Device-Type': String(device.type),
+        'Device-Identifier': device.identifier,
+      },
+      body: JSON.stringify({ ...body, deviceIdentifier: device.identifier }),
+    });
+  }
+
+  /**
+   * Whether a device answered our auth request yet. Anonymous; the access code proves it's ours,
+   * and Vaultwarden also checks the device type matches the request's.
+   */
+  async authRequestStatus(
+    id: string,
+    accessCode: string,
+    deviceType: number,
+  ): Promise<AuthRequestResponse> {
+    return this.json<AuthRequestResponse>(
+      `${this.apiUrl}/auth-requests/${encodeURIComponent(id)}/response?code=${encodeURIComponent(accessCode)}`,
+      { headers: { 'Device-Type': String(deviceType) } },
+    );
   }
 
   /** Ask Bitwarden to email a new device verification code again. */
@@ -452,7 +517,7 @@ function twoFactorError(data: Record<string, unknown>): TwoFactorRequiredError {
   );
   const email = params[String(TwoFactorProvider.Email)];
   const hint = isObject(email) && typeof email.Email === 'string' ? email.Email : null;
-  return new TwoFactorRequiredError(providers, hint);
+  return new TwoFactorRequiredError(providers, hint, params);
 }
 
 /** Trim whitespace and trailing slashes, and require http(s). */

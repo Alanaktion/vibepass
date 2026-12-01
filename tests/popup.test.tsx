@@ -453,15 +453,13 @@ describe('popup', () => {
     const calls = backend(
       { ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 },
       {
-        'vault:login': (payload) =>
-          (payload as { challenge?: unknown }).challenge
-            ? { ok: true, data: base }
-            : {
-                ok: false,
-                error: 'Enter your two-step login code',
-                code: 'two-factor-required',
-                details: { providers: [0], emailHint: null },
-              },
+        'vault:login': () => ({
+          ok: false,
+          error: 'Enter your two-step login code',
+          code: 'two-factor-required',
+          details: { providers: [0], emailHint: null },
+        }),
+        'vault:login-continue': () => ({ ok: true, data: base }),
       },
     );
     render(<App />);
@@ -476,15 +474,84 @@ describe('popup', () => {
     fireEvent.input(screen.getByLabelText('Code'), { target: { value: '123456' } });
     fireEvent.click(screen.getByText('Continue'));
     await waitFor(() => {
-      expect(calls.filter((c) => c.type === 'vault:login').at(-1)?.payload).toMatchObject({
-        masterPassword: 'pw',
+      expect(calls.filter((c) => c.type === 'vault:login-continue').at(-1)?.payload).toEqual({
         challenge: { twoFactor: { provider: 0, token: '123456', remember: true } },
       });
     });
+    // The password goes to the worker once; the second step never sends it again.
+    expect(JSON.stringify(calls.filter((c) => c.type === 'vault:login-continue'))).not.toContain(
+      'pw',
+    );
     expect(await screen.findByLabelText('Search vault')).toBeTruthy();
     expect(screen.getByText('Your vault is ready')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     expect(screen.queryByText('Your vault is ready')).toBeNull();
+  });
+
+  it('picks up a waiting security key login when reopened, and opens the key page', async () => {
+    const calls = backend(
+      { ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 },
+      {
+        'vault:pending-login': () => ({
+          ok: true,
+          data: {
+            step: 'two-factor',
+            serverUrl: 'https://vault.example.com',
+            email: 'me@example.com',
+            details: { providers: [0, 7], emailHint: null },
+            fingerprint: null,
+            flowProvider: null,
+            error: null,
+          },
+        }),
+        'vault:two-factor-tab': () => ({ ok: true, data: undefined }),
+      },
+    );
+    render(<App />);
+    // WebAuthn ranks above the authenticator app, as in Bitwarden.
+    fireEvent.click(await screen.findByRole('button', { name: 'Use security key' }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.type === 'vault:two-factor-tab')?.payload).toEqual({
+        provider: 7,
+        remember: true,
+      });
+    });
+    expect(await screen.findByText(/Finish in the tab/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use authenticator app' }));
+    expect(await screen.findByLabelText('Code')).toBeTruthy();
+  });
+
+  it('logs in with another device after it approves', async () => {
+    vi.mocked(browser.permissions.contains).mockImplementation(() => Promise.resolve(true));
+    await browser.storage.session.set({
+      setupDraft: { serverUrl: 'https://vault.example.com', email: 'me@example.com' },
+    });
+    let approved = false;
+    const calls = backend(
+      { ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 },
+      {
+        'vault:known-device': () => ({ ok: true, data: true }),
+        'vault:device-login': () => ({ ok: true, data: 'alpha-bravo-charlie-delta-echo' }),
+        'vault:device-login-check': () => ({ ok: true, data: approved ? base : null }),
+      },
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Log in with another device' }));
+      expect(await screen.findByText('alpha-bravo-charlie-delta-echo')).toBeTruthy();
+      expect(calls.find((c) => c.type === 'vault:device-login')?.payload).toEqual({
+        serverUrl: 'https://vault.example.com',
+        email: 'me@example.com',
+      });
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(screen.getByText('Waiting for approval…')).toBeTruthy();
+      approved = true;
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByLabelText('Search vault')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('editing', () => {

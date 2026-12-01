@@ -22,6 +22,7 @@ export default defineConfig(
       'scripts/dev/frame-fill-check.mjs',
       'scripts/dev/live-sync-check.mjs',
       'scripts/dev/biometric-check.mjs',
+      'scripts/dev/two-factor-check.mjs',
     ],
   },
   js.configs.recommended,

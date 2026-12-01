@@ -24,6 +24,15 @@ autofill, and a calm item view. Nothing to migrate.
   Base-domain matching honors the enabled equivalent-domain groups from your server.
 - **In an item:** click a masked value or focus it and press Enter or Space to copy it.
   Use the eye icon to reveal or hide it and the copy icon to copy a field.
+- **Two-step login:** authenticator app, email, YubiKey OTP, security keys and passkeys
+  (WebAuthn/FIDO2), and Duo (Universal Prompt). For a security key, Vibepass opens your
+  server's own key page in a tab; for Duo, Duo's page. Finish there and Vibepass logs in and
+  closes the tab (in Firefox, click the toolbar icon afterwards). If the popup closes while you
+  fetch a code, reopening it lands on the same step for up to 15 minutes.
+- **Log in with another device:** once this browser has logged in to your account, the login
+  screen offers to have a device where you're already logged in (Bitwarden's apps or web vault)
+  approve the login instead of typing the master password. Both show the same five-word phrase;
+  approve only if they match.
 - **Fill without the popup:** Ctrl+Shift+L (⌘⇧L) fills the best match for the page. If the
   vault is locked or nothing matches, the popup opens instead.
 - **Cards and identities:** on a checkout or address form, the inline menu lists your cards
@@ -217,6 +226,10 @@ browser only where it must: Chrome uses `background.service_worker`, Firefox use
   is then only as strong as the KDF against someone who copies the browser profile (the
   five-try limit can't stop an offline guesser), which is why it is off by default.
 - Remembered two-step tokens are encrypted. Logging out forgets the current account's token.
+- A login waiting for its second step keeps the master password hash and stretched key (or a
+  device request's one-time keys) in `storage.session` for at most 15 minutes, never the
+  password. Security key and Duo answers count only from the tab Vibepass opened, on your
+  server's own page.
 - Website icons are opt-in. Enabling them sends the hostname of each displayed site to your vault server.
 - Host access to the server is requested at runtime via `optional_host_permissions`.
 - The extension CSP allows `'wasm-unsafe-eval'` for Bitwarden's SDK (WASM), and nothing else
