@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import browser, { type Runtime } from '../shared/browser';
 import { fromBase64, toBase64 } from '../crypto/kdf';
-import type { BiometricRequest } from '../background/biometric';
+import type { BiometricReply, BiometricRequest } from '../background/biometric';
 import { biometricSupport } from './biometric';
 
 const TIMEOUT_MS = 60_000;
@@ -196,35 +196,49 @@ export function BiometricWindow({ id }: { id: string }) {
   const [error, setError] = useState('');
   const portRef = useRef<Runtime.Port | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const disconnectedRef = useRef(false);
   /** Answers to the keep-alive pings: proof the worker still hears this window. */
   const pongsRef = useRef(0);
-  const sentRef = useRef(0);
   // The port listener is set up once; it calls the latest run().
   const runRef = useRef<(req: BiometricRequest) => Promise<void>>(() => Promise.resolve());
 
-  /** Send an answer to the worker, counting it for the diagnostics in the timeout message. */
-  function post(message: object) {
-    const port = portRef.current;
-    if (!port) throw new Error('Lost the connection to Vibepass. Close this window and try again.');
-    port.postMessage(message);
-    sentRef.current++;
-  }
-
-  /** The worker closes this window when it's done; if it doesn't answer, let the user retry. */
-  function waitForWorker() {
+  /**
+   * Send the answer to the worker and wait for its reply: done (the worker closes this window)
+   * or an error to show. A one-shot message, not the port: see askBiometric.
+   */
+  async function answer(result: object) {
     setStep('');
     setFinishing(true);
     clearTimeout(watchdogRef.current);
+    // finish() can take a while on a slow KDF; past this, say where it stopped.
     watchdogRef.current = setTimeout(() => {
       setError(
-        disconnectedRef.current
-          ? 'Vibepass restarted in the background. Close this window and try again.'
-          : `Vibepass didn’t finish${stepRef.current ? ` (stopped at: ${stepRef.current})` : ' (no answer)'}. Try again. [port ${portRef.current ? 'open' : 'missing'}, sent ${String(sentRef.current)}, pongs ${String(pongsRef.current)}]`,
+        `Vibepass didn’t finish${stepRef.current ? ` (stopped at: ${stepRef.current})` : ' (no answer)'}. Try again. [pongs ${String(pongsRef.current)}]`,
       );
       setBusy(false);
       setFinishing(false);
-    }, 20_000);
+    }, 30_000);
+    let reply: BiometricReply | undefined;
+    try {
+      reply = await browser.runtime.sendMessage<object, BiometricReply | undefined>({
+        biometricAnswer: id,
+        result,
+      });
+    } catch (e) {
+      clearTimeout(watchdogRef.current);
+      throw new Error(
+        `Vibepass didn’t get the answer (${e instanceof Error ? e.message : 'no reply'}). Close this window and try again.`,
+        { cause: e },
+      );
+    }
+    clearTimeout(watchdogRef.current);
+    if (reply && 'done' in reply) {
+      window.close();
+      return;
+    }
+    throw new Error(
+      reply?.error ??
+        'Vibepass restarted in the background. Close this window and try again from Settings.',
+    );
   }
 
   async function run(req: BiometricRequest) {
@@ -238,8 +252,7 @@ export function BiometricWindow({ id }: { id: string }) {
           fromBase64(req.challenge),
           req.rpId,
         );
-        post({ credentialId: req.credentialId, assertion });
-        waitForWorker();
+        await answer({ credentialId: req.credentialId, assertion });
         return;
       }
       const salt = fromBase64(req.salt);
@@ -251,19 +264,17 @@ export function BiometricWindow({ id }: { id: string }) {
               prf: await evaluate(fromBase64(req.credentialId), salt, req.rpId),
             };
       if ('prf' in result) {
-        post({
-          credentialId: toBase64(result.credentialId),
-          prf: toBase64(result.prf),
-        });
+        const prf = toBase64(result.prf);
         result.prf.fill(0);
+        await answer({ credentialId: toBase64(result.credentialId), prf });
       } else {
-        post({
+        await answer({
           credentialId: toBase64(result.credentialId),
           publicKey: toBase64(result.publicKey),
         });
       }
-      waitForWorker();
     } catch (e) {
+      setFinishing(false);
       setError(failure(e));
       setBusy(false);
     }
@@ -320,7 +331,6 @@ export function BiometricWindow({ id }: { id: string }) {
     });
     connection.onDisconnect.addListener(() => {
       clearInterval(ping);
-      disconnectedRef.current = true;
       window.close();
     });
     portRef.current = connection;

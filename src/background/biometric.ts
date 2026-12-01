@@ -152,9 +152,29 @@ function toB64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** The window's answer, sent with runtime.sendMessage so the worker's reply comes straight back. */
+export interface BiometricAnswer {
+  biometricAnswer: string;
+  result: unknown;
+}
+
+export type BiometricReply = { done: true } | { error: string };
+
+function isAnswer(message: unknown, id: string): message is BiometricAnswer {
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    (message as Partial<BiometricAnswer>).biometricAnswer === id
+  );
+}
+
 /**
  * Open the biometric window and hand each answer to `finish` until one succeeds. A failure
  * (wrong passkey, or the worker can't use the answer) is shown in the window, which can retry.
+ *
+ * The request goes out over a port only that window can open. The answer comes back as a
+ * one-shot message with a direct reply: on some Macs the window's messages on the port never
+ * reached the worker after the Touch ID sheet, while one-shot messages do.
  */
 export async function askBiometric(
   request: BiometricRequest,
@@ -165,63 +185,72 @@ export async function askBiometric(
   let windowId: number | undefined;
   let finished = false;
   let listener: ((port: Runtime.Port) => void) | undefined;
+  let answerListener:
+    | ((message: unknown, sender: Runtime.MessageSender) => Promise<BiometricReply> | undefined)
+    | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let windowPort: Runtime.Port | undefined;
+  const step = (name: string) => {
+    try {
+      windowPort?.postMessage({ step: name });
+    } catch {
+      // The window is gone.
+    }
+  };
   try {
     await new Promise<void>((resolve, reject) => {
       const cancel = () => {
         reject(new Error('Biometric unlock was cancelled'));
       };
       timeout = setTimeout(cancel, TIMEOUT_MS);
+      const handle = async (result: unknown): Promise<BiometricReply> => {
+        if (!isResult(result)) {
+          log.warn('biometric window sent an unexpected answer');
+          const keys =
+            typeof result === 'object' && result !== null
+              ? Object.keys(result).join(',')
+              : typeof result;
+          return { error: `Vibepass couldn’t read that answer (${keys}). Try again.` };
+        }
+        step('received');
+        try {
+          await finish(result, step);
+        } catch (error) {
+          log.warn('biometric answer not accepted');
+          return {
+            error: error instanceof Error ? error.message : 'That didn’t work. Try again.',
+          };
+        }
+        resolve();
+        return { done: true };
+      };
       listener = (port) => {
         if (port.name !== id || port.sender?.url !== url || port.sender.id !== browser.runtime.id)
           return;
+        windowPort = port;
         port.onDisconnect.addListener(cancel);
         port.postMessage({ request });
         port.onMessage.addListener((message: unknown) => {
           // The window pings while the browser's prompt is up, so Chrome keeps this worker
           // (and this request) alive however long Touch ID takes.
           if (message === 'ping') {
-            port.postMessage('pong');
-            return;
-          }
-          if (!isResult(message)) {
-            log.warn('biometric window sent an unexpected answer');
-            const keys =
-              typeof message === 'object' && message !== null
-                ? Object.keys(message).join(',')
-                : typeof message;
-            port.postMessage({ step: `unexpected answer: ${keys}` });
-            return;
-          }
-          const step = (name: string) => {
             try {
-              port.postMessage({ step: name });
+              port.postMessage('pong');
             } catch {
               // The window is gone.
             }
-          };
-          step('received');
-          finish(message, step).then(
-            () => {
-              try {
-                port.postMessage({ done: true });
-              } catch {
-                // The window is already gone.
-              }
-              resolve();
-            },
-            (error: unknown) => {
-              log.warn('biometric answer not accepted');
-              if (!finished) {
-                port.postMessage({
-                  error: error instanceof Error ? error.message : 'That didn’t work. Try again.',
-                });
-              }
-            },
-          );
+          }
         });
       };
+      answerListener = (message, sender) => {
+        if (!isAnswer(message, id)) return undefined;
+        if (sender.url !== url || sender.id !== browser.runtime.id) {
+          return Promise.resolve({ error: 'Untrusted sender' });
+        }
+        return handle(message.result);
+      };
       browser.runtime.onConnect.addListener(listener);
+      browser.runtime.onMessage.addListener(answerListener);
       void browser.windows.create({ type: 'popup', url, width: 420, height: 360 }).then((win) => {
         windowId = win.id;
         if (finished && windowId !== undefined)
@@ -232,6 +261,9 @@ export async function askBiometric(
     finished = true;
     clearTimeout(timeout);
     if (listener) browser.runtime.onConnect.removeListener(listener);
+    if (answerListener) browser.runtime.onMessage.removeListener(answerListener);
+    // Let the window's reply go out before the window goes.
+    await new Promise((r) => setTimeout(r, 100));
     if (windowId !== undefined) await browser.windows.remove(windowId).catch(() => undefined);
   }
 }
