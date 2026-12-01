@@ -15,8 +15,10 @@ import type {
   EditableItem,
   FolderSummary,
   IdentityFieldName,
+  ItemOwner,
   ItemDraft,
   PasswordHistoryEntry,
+  SaveTarget,
   SearchHit,
   TrashItem,
 } from '../vault/types';
@@ -147,6 +149,11 @@ export interface SaveItemRequest {
   revisionDate?: string;
   /** Save over a newer copy from another device. */
   overwrite?: boolean;
+  /**
+   * Where to save it. Left out, a new item goes to the user's own vault and an existing one stays
+   * where it is. A personal item given an organization moves there (it can't move back).
+   */
+  owner?: ItemOwner;
 }
 
 /**
@@ -249,6 +256,8 @@ export interface MessageMap {
   'vault:delete-forever': { request: { id: string }; response: undefined };
   'vault:trash': { request: undefined; response: TrashItem[] };
   'vault:folders': { request: undefined; response: FolderSummary[] };
+  /** Organizations the user can save items to, and their collections they can add to. */
+  'vault:save-targets': { request: undefined; response: SaveTarget[] };
   'folder:create': { request: { name: string }; response: FolderSummary };
   'folder:rename': { request: { id: string; name: string }; response: undefined };
   'folder:delete': { request: { id: string }; response: undefined };
@@ -365,6 +374,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:delete-forever',
   'vault:trash',
   'vault:folders',
+  'vault:save-targets',
   'folder:create',
   'folder:rename',
   'folder:delete',

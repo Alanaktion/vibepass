@@ -275,7 +275,7 @@ function Detail({ item, ctx }: { item: CipherDetail; ctx: PopupContext }) {
   return (
     <div class="detail">
       {location.length > 0 && <p class="muted location">{location.join(' · ')}</p>}
-      {item.organization && <p class="muted badge">Shared, read-only</p>}
+      {item.organization && !item.canEdit && <p class="muted badge">Shared, read-only</p>}
       {item.sections.map((section, i) => (
         <section class="fields" key={section.title ?? String(i)}>
           {section.title && <h2>{section.title}</h2>}

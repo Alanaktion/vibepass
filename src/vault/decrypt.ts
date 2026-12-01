@@ -133,6 +133,7 @@ export async function decryptVault(
         id: collection.id,
         organizationId: collection.organizationId,
         name: await decryptString(collection.name, key),
+        readOnly: collection.readOnly === true,
       });
     } catch {
       // Same as folders.

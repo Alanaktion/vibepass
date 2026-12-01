@@ -58,7 +58,13 @@ import {
   cipherKey,
   type DecryptedCipher,
 } from '../vault/decrypt';
-import { encryptDraft, newDraft, toDraft, type PasskeyChange } from '../vault/encrypt';
+import {
+  encryptDraft,
+  newDraft,
+  rehomeCipher,
+  toDraft,
+  type PasskeyChange,
+} from '../vault/encrypt';
 import type { StoredPasskey } from '../vault/passkey';
 import type { VaultState } from '../vault/state';
 import { generateTotp, type TotpCode } from '../vault/totp';
@@ -67,7 +73,9 @@ import {
   type CipherDetail,
   type EditableItem,
   type FolderSummary,
+  type ItemOwner,
   type PasswordHistoryEntry,
+  type SaveTarget,
   type TrashItem,
 } from '../vault/types';
 
@@ -1221,8 +1229,57 @@ export class VaultService {
       organization: item.organizationId
         ? (this.vault.organizations.find((o) => o.id === item.organizationId)?.name ?? null)
         : null,
+      owner: { organizationId: item.organizationId, collectionIds: [...item.collectionIds] },
       draft,
     };
+  }
+
+  /** Organizations the user can add items to, each with the collections they can see. */
+  saveTargets(): SaveTarget[] {
+    const targets: SaveTarget[] = [];
+    for (const org of this.vault.organizations) {
+      const collections = this.vault.collections
+        .filter((c) => c.organizationId === org.id)
+        .map((c) => ({ id: c.id, name: c.name, readOnly: c.readOnly }));
+      if (collections.some((c) => !c.readOnly)) {
+        targets.push({ id: org.id, name: org.name, collections });
+      }
+    }
+    return targets;
+  }
+
+  /**
+   * Check where an item is being saved. Items can be created in an organization or moved into
+   * one, never out of one, and only into collections the user can add items to. Collections the
+   * user can't change but the item is already in may stay.
+   */
+  private checkOwner(base: CipherResponse | null, owner: ItemOwner | undefined): ItemOwner {
+    const current: ItemOwner = {
+      organizationId: base?.organizationId ?? null,
+      collectionIds: base?.collectionIds ?? [],
+    };
+    if (!owner) return current;
+    if (current.organizationId && owner.organizationId !== current.organizationId) {
+      throw new Error('Items can’t be moved out of an organization');
+    }
+    if (!owner.organizationId) return { organizationId: null, collectionIds: [] };
+    const org = owner.organizationId;
+    if (!this.vault.organizations.some((o) => o.id === org) || !this.vault.orgKeys.has(org)) {
+      throw new Error('You’re no longer a member of that organization');
+    }
+    const collectionIds = [...new Set(owner.collectionIds)];
+    if (collectionIds.length === 0) throw new Error('Pick at least one collection');
+    for (const id of collectionIds) {
+      if (current.collectionIds.includes(id)) continue;
+      const collection = this.vault.collections.find((c) => c.id === id);
+      if (!collection || collection.organizationId !== org) {
+        throw new Error('That collection no longer exists');
+      }
+      if (collection.readOnly) {
+        throw new Error(`You can’t add items to ${collection.name}`);
+      }
+    }
+    return { organizationId: org, collectionIds };
   }
 
   /**
@@ -1250,6 +1307,9 @@ export class VaultService {
     if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
     const previous = base ? await decryptCipher(base, ownerKey) : null;
     if (previous && !previous.canEdit) throw new Error('You can’t edit this item');
+    const owner = this.checkOwner(base, request.owner);
+    const orgKey = owner.organizationId ? this.vault.orgKeys.get(owner.organizationId) : undefined;
+    const moving = Boolean(base && !base.organizationId && owner.organizationId);
     if (
       request.draft.folderId &&
       !this.vault.folders.some((f) => f.id === request.draft.folderId)
@@ -1262,16 +1322,50 @@ export class VaultService {
       draft.login = original.login;
       draft.fields = original.fields;
     }
+    const targetKey = orgKey ?? ownerKey;
+    const from =
+      base && moving && orgKey && owner.organizationId
+        ? await rehomeCipher(base, userKey, orgKey, owner.organizationId)
+        : base;
     const body = await encryptDraft(
       draft,
-      base,
+      from,
       previous,
-      { ownerKey, userId: account.userId, now: new Date(this.deps.now()) },
+      {
+        ownerKey: targetKey,
+        userId: account.userId,
+        now: new Date(this.deps.now()),
+        organizationId: owner.organizationId,
+      },
       passkey,
     );
     this.assertKey(userKey);
-    const saved =
-      base && request.id ? await api.updateCipher(request.id, body) : await api.createCipher(body);
+    const { collectionIds } = owner;
+    let saved: CipherResponse;
+    if (!base || !request.id) {
+      saved = owner.organizationId
+        ? await api.createOrgCipher(body, collectionIds)
+        : await api.createCipher(body);
+    } else if (moving) {
+      saved = await api.shareCipher(request.id, body, collectionIds);
+    } else {
+      saved = await api.updateCipher(request.id, body);
+      const before = new Set(base.collectionIds ?? []);
+      const changed =
+        owner.organizationId !== null &&
+        (before.size !== collectionIds.length || collectionIds.some((id) => !before.has(id)));
+      if (changed) {
+        const answer = await api.updateCipherCollections(request.id, collectionIds);
+        if (answer.unavailable) {
+          // The user moved it somewhere they can't see; the next sync drops it from the view.
+          await this.runSync(true);
+          return request.id;
+        }
+        saved = { ...saved, ...(answer.cipher ?? {}) };
+      }
+    }
+    // Some servers leave collections (and a moved item's folder) out of the answer.
+    if (owner.organizationId && !saved.collectionIds?.length) saved = { ...saved, collectionIds };
     await this.applyCipher(account, saved);
     return saved.id;
   }

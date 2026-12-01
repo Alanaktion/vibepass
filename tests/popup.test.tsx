@@ -493,6 +493,7 @@ describe('popup', () => {
       id: 'a',
       revisionDate: '2026-11-25T00:00:00.000Z',
       organization: null,
+      owner: { organizationId: null, collectionIds: [] as string[] },
       draft: {
         type: CipherType.Login,
         name: 'Example Login',
@@ -565,6 +566,95 @@ describe('popup', () => {
       await waitFor(() => {
         expect(calls.filter((c) => c.type === 'vault:save').at(-1)?.payload).toMatchObject({
           overwrite: true,
+        });
+      });
+    });
+
+    const targets = [
+      {
+        id: 'org1',
+        name: 'Acme',
+        collections: [
+          { id: 'c-eng', name: 'Engineering', readOnly: false },
+          { id: 'c-ops', name: 'Operations', readOnly: false },
+          { id: 'c-ro', name: 'Finance', readOnly: true },
+        ],
+      },
+    ];
+
+    it('creates an item in an organization, in the collections picked', async () => {
+      const calls = writeBackend({
+        'vault:save-targets': () => ({ ok: true, data: targets }),
+        'vault:save': () => ({ ok: true, data: { id: 'new' } }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'New item' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Login' }));
+      const savedIn = await screen.findByLabelText<HTMLSelectElement>('Saved in');
+      await screen.findByRole('option', { name: 'Acme' });
+      expect(savedIn.value).toBe('');
+      fireEvent.change(savedIn, { target: { value: 'org1' } });
+      // Read-only collections can't take new items, so they aren't offered.
+      expect(screen.queryByLabelText('Finance')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Pick at least one collection')).toBeTruthy();
+      expect(calls.some((c) => c.type === 'vault:save')).toBe(false);
+      fireEvent.click(screen.getByLabelText('Operations'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+          id: null,
+          owner: { organizationId: 'org1', collectionIds: ['c-ops'] },
+        });
+      });
+    });
+
+    it('asks before moving a personal item into an organization', async () => {
+      const calls = writeBackend({ 'vault:save-targets': () => ({ ok: true, data: targets }) });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('option', { name: 'Acme' });
+      fireEvent.change(screen.getByLabelText('Saved in'), { target: { value: 'org1' } });
+      fireEvent.click(screen.getByLabelText('Engineering'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(/Move this item to Acme\?/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+          id: 'a',
+          owner: { organizationId: 'org1', collectionIds: ['c-eng'] },
+        });
+      });
+      expect(await screen.findByText('Moved to Acme')).toBeTruthy();
+    });
+
+    it('keeps an organization item in its organization, with its collections editable', async () => {
+      const calls = writeBackend({
+        'vault:save-targets': () => ({ ok: true, data: targets }),
+        'vault:edit': () => ({
+          ok: true,
+          data: {
+            ...structuredClone(editable),
+            organization: 'Acme',
+            owner: { organizationId: 'org1', collectionIds: ['c-eng', 'c-ro'] },
+          },
+        }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('option', { name: 'Acme' });
+      const savedIn = screen.getByLabelText<HTMLSelectElement>('Saved in');
+      expect(savedIn.disabled).toBe(true);
+      expect(screen.queryByRole('option', { name: 'My vault' })).toBeNull();
+      // A read-only collection the item is already in stays, locked.
+      expect(screen.getByLabelText<HTMLInputElement>('Finance').disabled).toBe(true);
+      fireEvent.click(screen.getByLabelText('Operations'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+          owner: { organizationId: 'org1', collectionIds: ['c-eng', 'c-ro', 'c-ops'] },
         });
       });
     });

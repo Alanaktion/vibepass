@@ -11,10 +11,12 @@ import { officialVaults } from './index';
 export const ORG_ID = '11111111-2222-4333-8444-555555555555';
 export const COLLECTION_ID = '99999999-8888-4777-8666-555555555555';
 export const ORG_CIPHER_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+/** A second collection the user can add items to (with `writable`). */
+export const WRITABLE_COLLECTION_ID = '77777777-6666-4555-8444-333333333333';
 
 export async function orgVault(
-  options: { viewPassword?: boolean; reprompt?: boolean } = {},
-): Promise<{ sync: SyncResponse; userKey: Uint8Array }> {
+  options: { viewPassword?: boolean; reprompt?: boolean; writable?: boolean } = {},
+): Promise<{ sync: SyncResponse; userKey: Uint8Array; orgKey: Uint8Array; encOrgKey: string }> {
   const fixture = officialVaults.pbkdf2;
   const unlock = fixture.sync.userDecryption!.masterPasswordUnlock!;
   const userKey = await decryptUserKeyWithPassword(
@@ -56,11 +58,13 @@ export async function orgVault(
     ...structuredClone(fixture.sync),
     collections: [
       { id: COLLECTION_ID, organizationId: ORG_ID, name: enc('Engineering'), readOnly: true },
+      ...(options.writable
+        ? [{ id: WRITABLE_COLLECTION_ID, organizationId: ORG_ID, name: enc('Design') }]
+        : []),
     ],
   };
-  sync.profile.organizations = [
-    { id: ORG_ID, name: 'Acme', key: crypto.encapsulate_key_unsigned(orgKey, publicKey) },
-  ];
+  const encOrgKey = crypto.encapsulate_key_unsigned(orgKey, publicKey);
+  sync.profile.organizations = [{ id: ORG_ID, name: 'Acme', key: encOrgKey }];
   sync.ciphers = [...sync.ciphers, cipher];
-  return { sync, userKey };
+  return { sync, userKey, orgKey, encOrgKey };
 }

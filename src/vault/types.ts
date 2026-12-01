@@ -78,6 +78,8 @@ export interface CollectionSummary {
   id: string;
   organizationId: string;
   name: string;
+  /** The user can see this collection's items but not add or change them. */
+  readOnly: boolean;
 }
 
 export interface OrganizationSummary {
@@ -211,7 +213,25 @@ export interface EditableItem {
   /** Sent back on save, so the server can refuse it if another client changed the item. */
   revisionDate: string;
   organization: string | null;
+  /** Where the item is saved now. */
+  owner: ItemOwner;
   draft: ItemDraft;
+}
+
+/** Where an item is saved: the user's own vault (no organization), or an organization's collections. */
+export interface ItemOwner {
+  organizationId: string | null;
+  collectionIds: string[];
+}
+
+/**
+ * An organization the user can save items to (they can add items to at least one of its
+ * collections), with every collection of it they can see.
+ */
+export interface SaveTarget {
+  id: string;
+  name: string;
+  collections: { id: string; name: string; readOnly: boolean }[];
 }
 
 /** One previously used password, newest first. */

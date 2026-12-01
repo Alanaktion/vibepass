@@ -13,6 +13,8 @@ import {
   type FolderSummary,
   type IdentityDraft,
   type ItemDraft,
+  type ItemOwner,
+  type SaveTarget,
 } from '../../vault/types';
 import { pw } from '../actions';
 import { usePopup } from '../context';
@@ -81,8 +83,12 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   const [draft, setDraft] = useState<ItemDraft | null>(null);
   const [revisionDate, setRevisionDate] = useState<string | undefined>(undefined);
   const [restricted, setRestricted] = useState(false);
-  const [organization, setOrganization] = useState<string | null>(null);
   const [folders, setFolders] = useState<FolderSummary[]>([]);
+  const [targets, setTargets] = useState<SaveTarget[]>([]);
+  /** Where the item is saved now (null while a new item loads) and where it will be saved. */
+  const [savedOwner, setSavedOwner] = useState<ItemOwner | null>(null);
+  const [owner, setOwner] = useState<ItemOwner>({ organizationId: null, collectionIds: [] });
+  const [savedOrgName, setSavedOrgName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -94,6 +100,12 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
     sendMessage('vault:folders').then(
       (list) => {
         if (!cancelled) setFolders(list);
+      },
+      () => undefined,
+    );
+    sendMessage('vault:save-targets').then(
+      (list) => {
+        if (!cancelled) setTargets(list);
       },
       () => undefined,
     );
@@ -112,7 +124,9 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
           setDraft(item.draft);
           setRevisionDate(item.revisionDate);
           setRestricted(Boolean(item.restricted));
-          setOrganization(item.organization);
+          setSavedOrgName(item.organization);
+          setSavedOwner(item.owner);
+          setOwner(item.owner);
         },
         (e: unknown) => {
           if (!cancelled) setError(errorMessage(e, 'Could not open this item'));
@@ -150,6 +164,11 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
     }));
   }
 
+  function changeOwner(next: ItemOwner) {
+    dirtyRef.current = true;
+    setOwner(next);
+  }
+
   async function generatePassword() {
     try {
       const { password } = await sendMessage('generator:generate', {});
@@ -172,9 +191,31 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
       setError(ready);
       return;
     }
+    const target = targets.find((t) => t.id === owner.organizationId);
+    if (owner.organizationId && owner.collectionIds.length === 0) {
+      setError('Pick at least one collection');
+      return;
+    }
+    const moving = id !== null && !savedOwner?.organizationId && target;
+    if (moving) {
+      const names = target.collections
+        .filter((c) => owner.collectionIds.includes(c.id))
+        .map((c) => c.name)
+        .join(', ');
+      const ok = await ctx.confirm(
+        `Move this item to ${target.name}? Everyone with access to ${names} will see it, and it can’t be moved back to your own vault.`,
+        'Move',
+      );
+      if (!ok) return;
+    }
     setSaving(true);
     setError(null);
-    const request = { id, draft: ready, ...(revisionDate ? { revisionDate } : {}) };
+    const request = {
+      id,
+      draft: ready,
+      owner,
+      ...(revisionDate ? { revisionDate } : {}),
+    };
     try {
       let saved;
       try {
@@ -189,7 +230,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
         saved = await sendMessage('vault:save', { ...request, overwrite: true });
       }
       dirtyRef.current = false;
-      ctx.toast(id ? 'Saved' : 'Item added');
+      ctx.toast(moving ? `Moved to ${moving.name}` : id ? 'Saved' : 'Item added');
       onSaved(saved.id);
     } catch (e) {
       setError(errorMessage(e, 'Could not save'));
@@ -245,7 +286,6 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
           {error}
         </p>
       )}
-      {organization && <p class="muted small">Shared in {organization}</p>}
       {draft && (
         <form
           ref={formRef}
@@ -470,6 +510,13 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
               </button>
             </fieldset>
           )}
+          <OwnerPicker
+            targets={targets}
+            savedOwner={savedOwner}
+            savedOrgName={savedOrgName}
+            owner={owner}
+            onChange={changeOwner}
+          />
           {
             <label>
               Folder
@@ -516,5 +563,87 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
         </form>
       )}
     </main>
+  );
+}
+
+interface OwnerPickerProps {
+  targets: SaveTarget[];
+  /** Where an existing item is saved now; null for a new item. */
+  savedOwner: ItemOwner | null;
+  savedOrgName: string | null;
+  owner: ItemOwner;
+  onChange: (owner: ItemOwner) => void;
+}
+
+/**
+ * Where the item is saved: the user's own vault or an organization, and the organization's
+ * collections. A personal item can move into an organization; an organization item stays in
+ * its organization, but its collections can change. Hidden for people with no organizations.
+ */
+function OwnerPicker({ targets, savedOwner, savedOrgName, owner, onChange }: OwnerPickerProps) {
+  const fixedOrg = savedOwner?.organizationId ?? null;
+  if (targets.length === 0 && !fixedOrg) return null;
+  const target = targets.find((t) => t.id === owner.organizationId);
+  const kept = new Set(savedOwner?.collectionIds ?? []);
+  // Collections the user can add to, plus read-only ones the item is already in (shown locked).
+  const collections = (target?.collections ?? []).filter((c) => !c.readOnly || kept.has(c.id));
+
+  return (
+    <>
+      <label>
+        Saved in
+        <select
+          value={owner.organizationId ?? ''}
+          disabled={fixedOrg !== null}
+          onChange={(e) => {
+            const organizationId = e.currentTarget.value || null;
+            const next = targets.find((t) => t.id === organizationId);
+            const writable = next?.collections.filter((c) => !c.readOnly) ?? [];
+            // One collection to choose from is chosen for you.
+            const only = writable.length === 1 && writable[0] ? [writable[0].id] : [];
+            onChange({ organizationId, collectionIds: organizationId ? only : [] });
+          }}
+        >
+          {fixedOrg === null && <option value="">My vault</option>}
+          {fixedOrg !== null && !targets.some((t) => t.id === fixedOrg) && (
+            <option value={fixedOrg}>{savedOrgName ?? 'Organization'}</option>
+          )}
+          {targets.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {target && (
+        <fieldset>
+          <legend>Collections</legend>
+          {collections.map((c) => (
+            <label class="check" key={c.id}>
+              <input
+                type="checkbox"
+                checked={owner.collectionIds.includes(c.id)}
+                disabled={c.readOnly}
+                onChange={(e) => {
+                  const on = e.currentTarget.checked;
+                  onChange({
+                    ...owner,
+                    collectionIds: on
+                      ? [...owner.collectionIds, c.id]
+                      : owner.collectionIds.filter((x) => x !== c.id),
+                  });
+                }}
+              />
+              {c.name}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {!fixedOrg && savedOwner && target && (
+        <p class="muted small">
+          Moving shares this item with everyone who can see these collections.
+        </p>
+      )}
+    </>
   );
 }

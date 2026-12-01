@@ -266,6 +266,10 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       await service.status();
       return [...service.folders()];
     },
+    'vault:save-targets': async () => {
+      await service.status();
+      return service.saveTargets();
+    },
     'folder:create': ({ name }) => service.createFolder(name),
     'folder:rename': ({ id, name }) => service.renameFolder(id, name).then(() => undefined),
     'folder:delete': ({ id }) => service.deleteFolder(id).then(() => undefined),

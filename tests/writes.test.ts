@@ -6,6 +6,13 @@ import { newDraft } from '../src/vault/encrypt';
 import { VaultState } from '../src/vault/state';
 import { CipherType } from '../src/vault/types';
 import { officialVaults } from './fixtures';
+import {
+  COLLECTION_ID,
+  ORG_CIPHER_ID,
+  ORG_ID,
+  WRITABLE_COLLECTION_ID,
+  orgVault,
+} from './fixtures/org';
 import { createTestService, fakeServer } from './helpers';
 
 const fixture = officialVaults.pbkdf2;
@@ -177,5 +184,134 @@ describe('vault writes', () => {
     expect(deps.stored.history.join()).not.toContain(first);
     await service.logout();
     expect(deps.stored.history).toEqual([]);
+  });
+});
+
+describe('organization writes', () => {
+  async function orgSetup() {
+    const server = fakeServer(fixture);
+    server.sync = (await orgVault({ writable: true })).sync;
+    const vault = new VaultState();
+    const search = createSearchIndex();
+    const { service, deps } = createTestService(vault, search, server);
+    await service.login(LOGIN);
+    return { server, vault, search, service, deps };
+  }
+
+  it('offers organizations with collections the user can add to', async () => {
+    const { service } = await orgSetup();
+    expect(service.saveTargets()).toEqual([
+      {
+        id: ORG_ID,
+        name: 'Acme',
+        collections: [
+          { id: WRITABLE_COLLECTION_ID, name: 'Design', readOnly: false },
+          { id: COLLECTION_ID, name: 'Engineering', readOnly: true },
+        ],
+      },
+    ]);
+  });
+
+  it('offers nothing when every collection is read-only', async () => {
+    const server = fakeServer(fixture);
+    server.sync = (await orgVault()).sync;
+    const { service } = createTestService(new VaultState(), createSearchIndex(), server);
+    await service.login(LOGIN);
+    expect(service.saveTargets()).toEqual([]);
+  });
+
+  it('creates an item in an organization collection', async () => {
+    const { service, server, vault } = await orgSetup();
+    const draft = { ...newDraft(CipherType.Login), name: 'Team login' };
+    draft.login!.password = 'team-new';
+    const id = await service.saveItem({
+      id: null,
+      draft,
+      owner: { organizationId: ORG_ID, collectionIds: [WRITABLE_COLLECTION_ID] },
+    });
+    const write = server.writes.at(-1)!;
+    expect(write).toMatchObject({
+      method: 'POST',
+      path: '/api/ciphers/create',
+      body: { collectionIds: [WRITABLE_COLLECTION_ID], cipher: { organizationId: ORG_ID } },
+    });
+    expect(JSON.stringify(write.body)).not.toContain('team-new');
+    expect(await service.item(id)).toMatchObject({ organization: 'Acme', collections: ['Design'] });
+    expect(await service.reveal(id, 'login.password')).toBe('team-new');
+    expect(vault.summary(id)?.organizationId).toBe(ORG_ID);
+  });
+
+  it('refuses read-only collections, other organizations, and no collection', async () => {
+    const { service, server } = await orgSetup();
+    const draft = { ...newDraft(CipherType.Login), name: 'Nope' };
+    const save = (organizationId: string, collectionIds: string[]) =>
+      codeOf(service.saveItem({ id: null, draft, owner: { organizationId, collectionIds } }));
+    expect(await save(ORG_ID, [COLLECTION_ID])).toBe('You can’t add items to Engineering');
+    expect(await save(ORG_ID, [])).toBe('Pick at least one collection');
+    expect(await save('other-org', [WRITABLE_COLLECTION_ID])).toBe(
+      'You’re no longer a member of that organization',
+    );
+    expect(server.writes).toEqual([]);
+  });
+
+  it('moves a personal item into an organization, keeping its folder and favorite', async () => {
+    const { service, server, deps } = await orgSetup();
+    const folder = await service.createFolder('Work');
+    await service.organize(loginId, { favorite: true, folderId: folder.id });
+    const editable = await service.editable(loginId);
+    expect(editable.owner).toEqual({ organizationId: null, collectionIds: [] });
+    const password = await service.reveal(loginId, 'login.password');
+
+    await service.saveItem({
+      id: loginId,
+      draft: editable.draft,
+      revisionDate: editable.revisionDate,
+      owner: { organizationId: ORG_ID, collectionIds: [WRITABLE_COLLECTION_ID] },
+    });
+    expect(server.writes.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: `/api/ciphers/${loginId}/share`,
+      body: { collectionIds: [WRITABLE_COLLECTION_ID], cipher: { organizationId: ORG_ID } },
+    });
+    const detail = await service.item(loginId);
+    expect(detail).toMatchObject({
+      organization: 'Acme',
+      collections: ['Design'],
+      folder: 'Work',
+      favorite: true,
+    });
+    expect(await service.reveal(loginId, 'login.password')).toBe(password);
+    // The cache holds the organization copy, so it reads back after a restart too.
+    const cached = deps.stored.cache.get(fixture.sync.profile.id)!;
+    expect(cached.ciphers.find((c) => c.id === loginId)?.organizationId).toBe(ORG_ID);
+  });
+
+  it('changes an organization item’s collections, and never moves it out', async () => {
+    const { service, server } = await orgSetup();
+    const editable = await service.editable(ORG_CIPHER_ID);
+    expect(editable.owner).toEqual({ organizationId: ORG_ID, collectionIds: [COLLECTION_ID] });
+    await service.saveItem({
+      id: ORG_CIPHER_ID,
+      draft: editable.draft,
+      revisionDate: editable.revisionDate,
+      owner: { organizationId: ORG_ID, collectionIds: [COLLECTION_ID, WRITABLE_COLLECTION_ID] },
+    });
+    expect(server.writes.map((w) => `${w.method} ${w.path}`)).toEqual([
+      `PUT /api/ciphers/${ORG_CIPHER_ID}`,
+      `PUT /api/ciphers/${ORG_CIPHER_ID}/collections_v2`,
+    ]);
+    expect((await service.item(ORG_CIPHER_ID)).collections).toEqual(['Engineering', 'Design']);
+
+    const again = await service.editable(ORG_CIPHER_ID);
+    expect(
+      await codeOf(
+        service.saveItem({
+          id: ORG_CIPHER_ID,
+          draft: again.draft,
+          revisionDate: again.revisionDate,
+          owner: { organizationId: null, collectionIds: [] },
+        }),
+      ),
+    ).toBe('Items can’t be moved out of an organization');
   });
 });

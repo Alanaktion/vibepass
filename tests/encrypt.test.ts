@@ -19,15 +19,21 @@ import type { CipherResponse } from '../src/api/types';
 import {
   KdfType,
   decryptUserKeyWithPassword,
+  encryptString,
+  makeCipherKey,
   sdk,
   toBase64,
+  unwrapKey,
+  wrapKey,
   type SymmetricKey,
 } from '../src/crypto';
 import { decryptCipher } from '../src/vault/decrypt';
 import {
   PASSWORD_HISTORY_LIMIT,
+  UnmovableCipherError,
   UnsupportedCipherError,
   encryptDraft,
+  rehomeCipher,
   newDraft,
   toDraft,
   type CipherRequest,
@@ -35,6 +41,7 @@ import {
 import { createPasskey, signAssertion, type NewPasskeyInput } from '../src/vault/passkey';
 import { CipherType, FieldType, UriMatch, type ItemDraft } from '../src/vault/types';
 import { officialVaults, type OfficialVaultFixture } from './fixtures';
+import { ORG_ID, orgVault } from './fixtures/org';
 
 /** The SDK's enums are separate TypeScript enums with the same numbers. */
 const asSdk = (value: number): never => value as never;
@@ -490,6 +497,165 @@ describe.each(Object.entries(officialVaults))('round trips (%s)', (_name, fixtur
     const cipher = base as unknown as CipherResponse;
     await expect(encryptDraft(newDraft(CipherType.Login), cipher, null, context())).rejects.toThrow(
       UnsupportedCipherError,
+    );
+  });
+});
+
+describe('moving a personal item into an organization', () => {
+  const fixture = officialVaults.pbkdf2;
+  let userKey: SymmetricKey;
+  let orgKey: SymmetricKey;
+  let official: PasswordManagerClient;
+  const userId = fixture.sync.profile.id;
+
+  beforeAll(async () => {
+    const org = await orgVault();
+    userKey = org.userKey;
+    orgKey = org.orgKey;
+    official = await officialClient(fixture, userKey);
+    await official.crypto().initialize_org_crypto({
+      organizationKeys: new Map([[ORG_ID as never, org.encOrgKey as never]]),
+    });
+  });
+
+  /** Save `base` into the organization the way the service does, then store it. */
+  async function move(base: CipherResponse): Promise<CipherResponse> {
+    const previous = await decryptCipher(base, userKey);
+    const moved = await rehomeCipher(base, userKey, orgKey, ORG_ID);
+    const request = await encryptDraft(toDraft(previous), moved, previous, {
+      ownerKey: orgKey,
+      userId,
+      now: NOW,
+      organizationId: ORG_ID,
+    });
+    expect(request.organizationId).toBe(ORG_ID);
+    return { ...asStored(request, base.id), attachments: moved.attachments ?? null };
+  }
+
+  it('creates a new item for an organization with its own key wrapped by the org key', async () => {
+    const draft = fullLoginDraft();
+    const request = await encryptDraft(draft, null, null, {
+      ownerKey: orgKey,
+      userId,
+      now: NOW,
+      organizationId: ORG_ID,
+    });
+    expect(request.organizationId).toBe(ORG_ID);
+    const view = await officialDecrypt(official, asStored(request, NEW_ID));
+    expect(view.organizationId).toBe(ORG_ID);
+    expect(view.login?.password).toBe(draft.login!.password);
+    expect(view.fields?.[0]?.value).toBe('1234');
+  });
+
+  it('rewraps an item key, leaving every other value as it was', async () => {
+    const base = structuredClone(fixture.sync.ciphers.find((c) => c.type === CipherType.Login)!);
+    const before = await officialDecrypt(official, base);
+    const moved = await rehomeCipher(base, userKey, orgKey, ORG_ID);
+    expect(moved.key).not.toBe(base.key);
+    expect(moved.name).toBe(base.name);
+    expect(moved.login).toEqual(base.login);
+
+    const view = await officialDecrypt(official, await move(base));
+    expect(view.organizationId).toBe(ORG_ID);
+    expect(view.name).toBe(before.name);
+    expect(view.login?.password).toBe(before.login?.password);
+    expect(view.login?.username).toBe(before.login?.username);
+    expect(view.notes).toBe(before.notes);
+  });
+
+  it('gives an older item without its own key a new one, re-encrypting everything on it', async () => {
+    // An item from an older client: no item key, every value encrypted with the user key,
+    // including a passkey, password history, an attachment, and a field Vibepass doesn't know.
+    const passkey = await createPasskey(passkeyInput());
+    const fileKey = await makeCipherKey();
+    const legacy = {
+      id: NEW_ID,
+      organizationId: null,
+      folderId: null,
+      type: CipherType.Login,
+      key: null,
+      name: await encryptString('Old login', userKey),
+      notes: await encryptString('old notes', userKey),
+      favorite: false,
+      reprompt: 0,
+      revisionDate: NOW.toISOString(),
+      deletedDate: null,
+      edit: true,
+      viewPassword: true,
+      login: {
+        username: await encryptString('old@example.com', userKey),
+        password: await encryptString('old password', userKey),
+        totp: null,
+        uris: [],
+        fido2Credentials: [],
+      },
+      fields: [],
+      passwordHistory: [
+        {
+          password: await encryptString('older password', userKey),
+          lastUsedDate: NOW.toISOString(),
+        },
+      ],
+      futureField: { secret: await encryptString('keep me', userKey), plain: '1.5' },
+      attachments: [
+        {
+          id: 'att1',
+          fileName: await encryptString('notes.txt', userKey),
+          key: await wrapKey(fileKey, userKey),
+          size: '10',
+          sizeName: '10 Bytes',
+          url: 'https://vault.example.com/attachments/att1',
+        },
+      ],
+    } as unknown as CipherResponse;
+    // Add the passkey the way Vibepass saves one, so it is encrypted with the user key too.
+    const withPasskey = asStored(
+      await encryptDraft(
+        toDraft(await decryptCipher(legacy, userKey)),
+        legacy,
+        null,
+        {
+          ownerKey: userKey,
+          userId,
+          now: NOW,
+        },
+        { add: passkey.passkey },
+      ),
+      NEW_ID,
+    );
+    const base = { ...withPasskey, attachments: legacy.attachments } as CipherResponse;
+    expect(base.key).toBeNull();
+
+    const stored = await move(base);
+    expect(stored.key).toMatch(/^2\./);
+    const view = await officialDecrypt(official, stored);
+    expect(view.name).toBe('Old login');
+    expect(view.login?.password).toBe('old password');
+    expect(view.passwordHistory?.[0]?.password).toBe('older password');
+    expect(view.attachments?.[0]?.fileName).toBe('notes.txt');
+    expect(view.attachments?.[0]?.key).toBe(toBase64(fileKey));
+    expect(view.login?.fido2Credentials?.[0]).toMatchObject({
+      credentialId: passkey.passkey.credentialId,
+      keyValue: passkey.passkey.keyValue,
+    });
+
+    // Fields Vibepass doesn't know are re-encrypted too; plain values stay as they were.
+    const itemKey = await unwrapKey(stored.key!, orgKey);
+    const future = (stored as unknown as Record<string, { secret: string; plain: string }>)
+      .futureField!;
+    expect(future.plain).toBe('1.5');
+    expect((await sdk()).symmetric_decrypt_string(future.secret, itemKey)).toBe('keep me');
+  });
+
+  it('refuses an older item whose attachment has no key of its own', async () => {
+    const base = structuredClone(fixture.sync.ciphers.find((c) => c.type === CipherType.Login)!);
+    const legacy = {
+      ...base,
+      key: null,
+      attachments: [{ id: 'a', fileName: base.name, key: null, size: '1', sizeName: '1 B' }],
+    } as CipherResponse;
+    await expect(rehomeCipher(legacy, userKey, orgKey, ORG_ID)).rejects.toThrow(
+      UnmovableCipherError,
     );
   });
 });

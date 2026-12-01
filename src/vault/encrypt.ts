@@ -10,6 +10,7 @@ import type { CipherResponse } from '../api/types';
 import {
   encryptString,
   makeCipherKey,
+  reencrypt,
   toBase64,
   unwrapKey,
   wrapKey,
@@ -55,6 +56,8 @@ export interface EncryptContext {
   /** The account the item is encrypted for (servers check this). */
   userId: string;
   now: Date;
+  /** The organization a new item is created in; null or left out for the user's own vault. */
+  organizationId?: string | null;
 }
 
 /**
@@ -89,7 +92,7 @@ export async function encryptDraft(
   if (base && !canEncrypt(base)) throw new UnsupportedCipherError();
   const request: CipherRequest = base
     ? (structuredClone(base) as unknown as CipherRequest)
-    : { organizationId: null };
+    : { organizationId: context.organizationId ?? null };
   for (const key of SERVER_ONLY) Reflect.deleteProperty(request, key);
 
   // Existing items keep their key (attachments are wrapped with it); new items get their own,
@@ -218,6 +221,88 @@ export async function encryptDraft(
   } finally {
     if (base?.key) itemKey.fill(0);
     fresh?.fill(0);
+  }
+}
+
+/** An item that can't move: its attachments are encrypted with the account key itself. */
+export class UnmovableCipherError extends Error {
+  constructor() {
+    super(
+      'This item has an attachment saved in an older format. Move it from the Bitwarden web vault.',
+    );
+    this.name = 'UnmovableCipherError';
+  }
+}
+
+/** A Bitwarden EncString: `<type>.<base64>|<base64>[|<base64>]`. */
+const ENC_STRING = /^(\d+)\.[A-Za-z0-9+/=]+(\|[A-Za-z0-9+/=]+)+$/;
+
+/** Re-encrypt every EncString in a JSON value, known fields and unknown ones alike. */
+async function reencryptAll(
+  value: unknown,
+  from: SymmetricKey,
+  to: SymmetricKey,
+): Promise<unknown> {
+  if (typeof value === 'string') {
+    const match = ENC_STRING.exec(value);
+    if (!match) return value;
+    if (match[1] !== '2') throw new UnsupportedCipherError();
+    return reencrypt(value, from, to);
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const entry of value) out.push(await reencryptAll(entry, from, to));
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = await reencryptAll(entry, from, to);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * The server copy of a personal item as it will look once it belongs to an organization, for
+ * encryptDraft to save over. An item with its own key keeps it, rewrapped with the
+ * organization key, so attachments and every other field stay as they are; this is what the
+ * official clients do. An older item without one gets a new key, and every encrypted value on it
+ * (including fields Vibepass doesn't edit) is re-encrypted with that key.
+ */
+export async function rehomeCipher(
+  base: CipherResponse,
+  userKey: SymmetricKey,
+  orgKey: SymmetricKey,
+  organizationId: string,
+): Promise<CipherResponse> {
+  if (base.organizationId) throw new Error('This item already belongs to an organization');
+  if (!canEncrypt(base)) throw new UnsupportedCipherError();
+  if (base.key) {
+    const itemKey = await unwrapKey(base.key, userKey);
+    try {
+      return { ...base, organizationId, key: await wrapKey(itemKey, orgKey) };
+    } finally {
+      itemKey.fill(0);
+    }
+  }
+  // Without an item key, an attachment without its own key is encrypted with the user key, and
+  // moving it would mean downloading and uploading the file again.
+  if ((base.attachments ?? []).some((a) => !a.key)) throw new UnmovableCipherError();
+  const fresh = await makeCipherKey();
+  try {
+    const rest = structuredClone(base) as unknown as Record<string, unknown>;
+    for (const key of SERVER_ONLY) Reflect.deleteProperty(rest, key);
+    const moved = (await reencryptAll(rest, userKey, fresh)) as Record<string, unknown>;
+    return {
+      ...base,
+      ...moved,
+      organizationId,
+      key: await wrapKey(fresh, orgKey),
+    };
+  } finally {
+    fresh.fill(0);
   }
 }
 

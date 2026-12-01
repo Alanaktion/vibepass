@@ -183,6 +183,27 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
   }
 
   if (parts[1] !== 'ciphers') return json(404, { message: 'Not found' });
+  // Create in an organization: { cipher, collectionIds }.
+  if (method === 'POST' && parts[2] === 'create') {
+    const inner = body?.cipher as Record<string, unknown>;
+    if (!inner.organizationId) return json(400, { message: 'Organization id not provided' });
+    const created = {
+      ...inner,
+      id: `cipher-${String(serial)}`,
+      revisionDate: now,
+      creationDate: now,
+      deletedDate: null,
+      edit: true,
+      viewPassword: true,
+      collectionIds: body?.collectionIds,
+      attachments: null,
+      object: 'cipherDetails',
+    } as unknown as CipherResponse;
+    Reflect.deleteProperty(created, 'lastKnownRevisionDate');
+    Reflect.deleteProperty(created, 'encryptedFor');
+    sync.ciphers.push(created);
+    return json(200, created);
+  }
   if (method === 'POST' && parts.length === 2) {
     const created = {
       ...body,
@@ -217,6 +238,30 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
     cipher.deletedDate = null;
     cipher.revisionDate = now;
     return json(200, cipher);
+  }
+  if (action === 'share') {
+    const inner = body?.cipher as Record<string, unknown>;
+    if (cipher.organizationId) return json(400, { message: 'Cipher is already shared' });
+    if (!inner.organizationId) return json(400, { message: 'Organization id not provided' });
+    // Like Bitwarden, answer with a thin copy (no folder, favorite, or collections).
+    const shared = {
+      ...cipher,
+      ...inner,
+      id: cipher.id,
+      revisionDate: now,
+      collectionIds: body?.collectionIds,
+    } as unknown as CipherResponse & Record<string, unknown>;
+    for (const key of ['lastKnownRevisionDate', 'encryptedFor', 'attachments2']) {
+      Reflect.deleteProperty(shared, key);
+    }
+    sync.ciphers = sync.ciphers.map((c) => (c === cipher ? shared : c));
+    const thin = { ...shared } as Record<string, unknown>;
+    for (const key of ['folderId', 'favorite', 'collectionIds']) Reflect.deleteProperty(thin, key);
+    return json(200, thin);
+  }
+  if (action === 'collections_v2') {
+    cipher.collectionIds = body?.collectionIds as string[];
+    return json(200, { unavailable: false, cipher });
   }
   if (action === 'partial') {
     cipher.folderId = (body?.folderId as string | null) ?? null;

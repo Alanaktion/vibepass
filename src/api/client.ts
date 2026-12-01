@@ -237,6 +237,52 @@ export class ApiClient {
   }
 
   /** Change only the folder and favorite flag, without re-encrypting the item. */
+  /** Create an item in an organization, in the given collections. */
+  async createOrgCipher(
+    cipher: Record<string, unknown>,
+    collectionIds: string[],
+  ): Promise<CipherResponse> {
+    return this.write<CipherResponse>('POST', '/ciphers/create', { cipher, collectionIds });
+  }
+
+  /** Move a personal item into an organization; `cipher` is encrypted for the organization. */
+  async shareCipher(
+    id: string,
+    cipher: Record<string, unknown>,
+    collectionIds: string[],
+  ): Promise<CipherResponse> {
+    return this.write<CipherResponse>('PUT', `/ciphers/${encodeURIComponent(id)}/share`, {
+      cipher,
+      collectionIds,
+    });
+  }
+
+  /**
+   * Change which collections an organization item is in. Newer servers answer with
+   * `{ cipher, unavailable }`; older ones only have the original route, which answers with the
+   * item itself.
+   */
+  async updateCipherCollections(
+    id: string,
+    collectionIds: string[],
+  ): Promise<{ cipher: CipherResponse | null; unavailable: boolean }> {
+    const path = `/ciphers/${encodeURIComponent(id)}/collections`;
+    try {
+      const answer = await this.write<{ cipher?: CipherResponse | null; unavailable?: boolean }>(
+        'PUT',
+        `${path}_v2`,
+        { collectionIds },
+      );
+      return { cipher: answer.cipher ?? null, unavailable: answer.unavailable === true };
+    } catch (error) {
+      if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) {
+        throw error;
+      }
+    }
+    const cipher = await this.write<CipherResponse>('PUT', path, { collectionIds });
+    return { cipher, unavailable: false };
+  }
+
   async updateCipherPartial(
     id: string,
     body: { folderId: string | null; favorite: boolean },

@@ -98,6 +98,24 @@ export async function encryptString(value: string, key: SymmetricKey): Promise<E
   return (await sdk()).symmetric_encrypt_string(value, key);
 }
 
+/**
+ * Re-encrypt one EncString under another key, byte for byte, without reading it as text. Used
+ * when an item moves into an organization and has no per-item key to rewrap.
+ */
+export async function reencrypt(
+  value: EncString,
+  from: SymmetricKey,
+  to: SymmetricKey,
+): Promise<EncString> {
+  const crypto = await sdk();
+  const plain = crypto.symmetric_decrypt_bytes(value, from);
+  try {
+    return crypto.symmetric_encrypt_bytes(plain, to);
+  } finally {
+    plain.fill(0);
+  }
+}
+
 /** A fresh per-item key (AES-256-CBC + HMAC), as the official clients make for new items. */
 export async function makeCipherKey(): Promise<SymmetricKey> {
   return (await sdk()).make_user_key_aes256_cbc_hmac();
