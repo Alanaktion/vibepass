@@ -197,8 +197,19 @@ export function BiometricWindow({ id }: { id: string }) {
   const portRef = useRef<Runtime.Port | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const disconnectedRef = useRef(false);
+  /** Answers to the keep-alive pings: proof the worker still hears this window. */
+  const pongsRef = useRef(0);
+  const sentRef = useRef(0);
   // The port listener is set up once; it calls the latest run().
   const runRef = useRef<(req: BiometricRequest) => Promise<void>>(() => Promise.resolve());
+
+  /** Send an answer to the worker, counting it for the diagnostics in the timeout message. */
+  function post(message: object) {
+    const port = portRef.current;
+    if (!port) throw new Error('Lost the connection to Vibepass. Close this window and try again.');
+    port.postMessage(message);
+    sentRef.current++;
+  }
 
   /** The worker closes this window when it's done; if it doesn't answer, let the user retry. */
   function waitForWorker() {
@@ -209,7 +220,7 @@ export function BiometricWindow({ id }: { id: string }) {
       setError(
         disconnectedRef.current
           ? 'Vibepass restarted in the background. Close this window and try again.'
-          : `Vibepass didn’t finish${stepRef.current ? ` (stopped at: ${stepRef.current})` : ' (no answer)'}. Try again.`,
+          : `Vibepass didn’t finish${stepRef.current ? ` (stopped at: ${stepRef.current})` : ' (no answer)'}. Try again. [port ${portRef.current ? 'open' : 'missing'}, sent ${String(sentRef.current)}, pongs ${String(pongsRef.current)}]`,
       );
       setBusy(false);
       setFinishing(false);
@@ -227,7 +238,7 @@ export function BiometricWindow({ id }: { id: string }) {
           fromBase64(req.challenge),
           req.rpId,
         );
-        portRef.current?.postMessage({ credentialId: req.credentialId, assertion });
+        post({ credentialId: req.credentialId, assertion });
         waitForWorker();
         return;
       }
@@ -240,13 +251,13 @@ export function BiometricWindow({ id }: { id: string }) {
               prf: await evaluate(fromBase64(req.credentialId), salt, req.rpId),
             };
       if ('prf' in result) {
-        portRef.current?.postMessage({
+        post({
           credentialId: toBase64(result.credentialId),
           prf: toBase64(result.prf),
         });
         result.prf.fill(0);
       } else {
-        portRef.current?.postMessage({
+        post({
           credentialId: toBase64(result.credentialId),
           publicKey: toBase64(result.publicKey),
         });
@@ -277,6 +288,10 @@ export function BiometricWindow({ id }: { id: string }) {
       }
     }, 10_000);
     connection.onMessage.addListener((value: unknown) => {
+      if (value === 'pong') {
+        pongsRef.current++;
+        return;
+      }
       const message = value as {
         request?: BiometricRequest;
         error?: string;

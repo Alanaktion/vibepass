@@ -180,9 +180,17 @@ export async function askBiometric(
         port.onMessage.addListener((message: unknown) => {
           // The window pings while the browser's prompt is up, so Chrome keeps this worker
           // (and this request) alive however long Touch ID takes.
-          if (message === 'ping') return;
+          if (message === 'ping') {
+            port.postMessage('pong');
+            return;
+          }
           if (!isResult(message)) {
             log.warn('biometric window sent an unexpected answer');
+            const keys =
+              typeof message === 'object' && message !== null
+                ? Object.keys(message).join(',')
+                : typeof message;
+            port.postMessage({ step: `unexpected answer: ${keys}` });
             return;
           }
           const step = (name: string) => {
