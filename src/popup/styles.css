@@ -159,6 +159,16 @@ button:disabled {
   margin: 0;
 }
 
+/* Temporary biometric trace in the Touch ID window (src/shared/trace.ts). */
+.trace {
+  max-height: 140px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+  margin: 4px 0 0;
+}
+
 /* Quick find scrolls only its results, so the search box and bottom bar never move. */
 .screen.quick {
   overflow: hidden;

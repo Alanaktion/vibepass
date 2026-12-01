@@ -233,6 +233,11 @@ try {
   check('setup finishes in a restarted worker', closedAfterRestart);
   const afterRestart = await send('vault:status');
   check('biometric unlock is on after the restart', afterRestart?.biometric === true);
+  // What the trace (src/shared/trace.ts) recorded for the restart.
+  const traced = await popup.evaluate(() =>
+    chrome.storage.session.get(['biometricTrace:worker', 'biometricTrace:window']),
+  );
+  console.log(Object.values(traced).flat().sort().join('\n'));
 } catch (error) {
   console.error(error);
   check('ran to the end', false);

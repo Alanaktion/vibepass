@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import browser from '../shared/browser';
+import { readTrace, trace } from '../shared/trace';
 import { fromBase64, toBase64 } from '../crypto/kdf';
 import type { BiometricReply, BiometricRequest } from '../background/biometric';
 import { biometricSupport } from './biometric';
@@ -194,6 +195,8 @@ export function BiometricWindow({ id }: { id: string }) {
     setStepState(value);
   };
   const [error, setError] = useState('');
+  /** Temporary: the biometric trace (src/shared/trace.ts), shown after a failure. */
+  const [details, setDetails] = useState<string[]>([]);
   const requestRef = useRef<BiometricRequest | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** Answers to the keep-alive pings: proof the worker still hears this window. */
@@ -218,6 +221,7 @@ export function BiometricWindow({ id }: { id: string }) {
       setFinishing(false);
     }, 30_000);
     let reply: BiometricReply | undefined;
+    trace('window', 'sending answer');
     try {
       reply = await browser.runtime.sendMessage<object, BiometricReply | undefined>({
         biometricAnswer: id,
@@ -225,12 +229,17 @@ export function BiometricWindow({ id }: { id: string }) {
       });
     } catch (e) {
       clearTimeout(watchdogRef.current);
+      trace('window', `send failed: ${e instanceof Error ? e.message : 'unknown'}`);
       throw new Error(
         `Vibepass didn’t get the answer (${e instanceof Error ? e.message : 'no reply'}). Close this window and try again.`,
         { cause: e },
       );
     }
     clearTimeout(watchdogRef.current);
+    trace(
+      'window',
+      `reply: ${reply === undefined ? 'none' : 'done' in reply ? 'done' : `error ${reply.error}`}`,
+    );
     if (reply && 'done' in reply) {
       window.close();
       return;
@@ -242,6 +251,7 @@ export function BiometricWindow({ id }: { id: string }) {
   }
 
   async function run(req: BiometricRequest) {
+    trace('window', `starting ${req.mode}, asking the browser`);
     setBusy(true);
     setFinishing(false);
     setError('');
@@ -274,6 +284,7 @@ export function BiometricWindow({ id }: { id: string }) {
         });
       }
     } catch (e) {
+      trace('window', `failed: ${failure(e)}`);
       setFinishing(false);
       setError(failure(e));
       setBusy(false);
@@ -285,9 +296,21 @@ export function BiometricWindow({ id }: { id: string }) {
   });
 
   useEffect(() => {
+    if (!error) return;
+    // Let the last trace lines land first.
+    const timer = setTimeout(() => {
+      void readTrace().then(setDetails);
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [error]);
+
+  useEffect(() => {
     void biometricSupport().then((s) => {
       setLabel(s.label);
     });
+    trace('window', 'opened, connecting');
     const connection = browser.runtime.connect({ name: id });
     // Chrome stops a worker that hears nothing for 30 seconds, which would drop this request
     // while the user is still at the Touch ID prompt.
@@ -300,6 +323,7 @@ export function BiometricWindow({ id }: { id: string }) {
     }, 10_000);
     connection.onMessage.addListener((value: unknown) => {
       if (value === 'pong') {
+        trace('window', 'pong');
         pongsRef.current++;
         return;
       }
@@ -319,6 +343,7 @@ export function BiometricWindow({ id }: { id: string }) {
         return;
       }
       if (message.request) {
+        trace('window', 'request received');
         requestRef.current = message.request;
         setRequest(message.request);
         void runRef.current(message.request);
@@ -331,6 +356,7 @@ export function BiometricWindow({ id }: { id: string }) {
       }
     });
     connection.onDisconnect.addListener(() => {
+      trace('window', 'port closed by the worker side');
       // Chrome stopped the worker. The request is saved, so a restarted worker still takes
       // the answer; only a window that never got its request has nothing to do.
       clearInterval(ping);
@@ -359,6 +385,12 @@ export function BiometricWindow({ id }: { id: string }) {
         <p role="alert" class="error">
           {error}
         </p>
+      )}
+      {error && details.length > 0 && (
+        <details>
+          <summary>Details for Vibepass support</summary>
+          <pre class="trace">{details.join('\n')}</pre>
+        </details>
       )}
       <div class="row end">
         <button

@@ -9,6 +9,7 @@ import { ApiClient } from '../api';
 import browser from '../shared/browser';
 import { writeClipboardText } from '../shared/clipboard';
 import { log } from '../shared/log';
+import { trace } from '../shared/trace';
 import type { OffscreenRequest, StatusEvent } from '../shared/messages';
 import { createSearchIndex } from '../search';
 import {
@@ -161,6 +162,15 @@ const route = createRouter(
 // Listeners must be registered synchronously at the top level so an MV3 worker that is woken
 // by an event can receive it.
 browser.runtime.onMessage.addListener(route);
+// Temporary: biometric diagnostics (see src/shared/trace.ts).
+trace('worker', 'worker started');
+self.addEventListener('error', (event) => {
+  trace('worker', `uncaught error: ${event.message}`);
+});
+self.addEventListener('unhandledrejection', (event) => {
+  const reason: unknown = event.reason;
+  trace('worker', `unhandled rejection: ${reason instanceof Error ? reason.message : 'unknown'}`);
+});
 // The biometric window's answers, including ones for a request a stopped worker started.
 listenForBiometricAnswers(finishBiometricFor(service, undefined, { restarted: true }), () => {
   void browser.action.openPopup().catch(() => undefined);

@@ -5,6 +5,7 @@
  */
 import browser, { type Runtime } from '../shared/browser';
 import { log } from '../shared/log';
+import { clearTrace, trace } from '../shared/trace';
 
 /**
  * What the window should do: make a new platform passkey, use the saved one for its PRF output,
@@ -181,6 +182,7 @@ interface Pending {
 }
 const PENDING_KEY = 'biometricPending';
 const startedAt = Date.now();
+const upSeconds = () => String(Math.round((Date.now() - startedAt) / 1000));
 
 /** Answer handlers of requests this worker instance started, by window id. */
 const live = new Map<
@@ -222,9 +224,15 @@ async function settle(result: unknown, finish: Finish, step: (s: string) => void
     return { error: `Vibepass couldn’t read that answer (${keys}). Try again.` };
   }
   step('received');
+  trace('worker', 'answer received, finishing');
   try {
-    await finish(result, step);
+    await finish(result, (name) => {
+      trace('worker', `step: ${name}`);
+      step(name);
+    });
+    trace('worker', 'finished');
   } catch (error) {
+    trace('worker', `finish failed: ${error instanceof Error ? error.message : 'unknown'}`);
     log.warn('biometric answer not accepted');
     return { error: error instanceof Error ? error.message : 'That didn’t work. Try again.' };
   }
@@ -240,6 +248,10 @@ export function listenForBiometricAnswers(resume: ResumeBiometric, done?: () => 
     (message: unknown, sender: Runtime.MessageSender): Promise<BiometricReply> | undefined => {
       if (!isAnswer(message)) return undefined;
       const id = message.biometricAnswer;
+      trace(
+        'worker',
+        `answer message (${live.has(id) ? 'live' : 'no live request'}, up ${upSeconds()}s)`,
+      );
       if (sender.id !== browser.runtime.id) return Promise.resolve({ error: 'Untrusted sender' });
       const handle = live.get(id);
       if (handle) {
@@ -261,6 +273,10 @@ async function resumePending(
 ): Promise<BiometricReply> {
   const pending = (await browser.storage.session.get(PENDING_KEY))[PENDING_KEY] as
     Pending | undefined;
+  trace(
+    'worker',
+    pending ? `saved request ${pending.id === id ? 'matches' : 'is another'}` : 'no saved request',
+  );
   if (pending?.id !== id) {
     const uptime = Math.round((Date.now() - startedAt) / 1000);
     return {
@@ -293,13 +309,17 @@ export async function askBiometric(request: BiometricRequest, finish: Finish): P
   let listener: ((port: Runtime.Port) => void) | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const pending: Pending = { id, url, request };
+  clearTrace('worker');
+  clearTrace('window');
+  trace('worker', `asking: ${request.mode} (worker up ${upSeconds()}s)`);
   await browser.storage.session.set({ [PENDING_KEY]: pending });
   try {
     await new Promise<void>((resolve, reject) => {
-      const cancel = () => {
+      const cancel = (why: string) => () => {
+        trace('worker', `cancelled: ${why}`);
         reject(new Error('Biometric unlock was cancelled'));
       };
-      timeout = setTimeout(cancel, TIMEOUT_MS);
+      timeout = setTimeout(cancel('timeout'), TIMEOUT_MS);
       live.set(id, async (result, step) => {
         const reply = await settle(result, finish, step);
         if ('done' in reply) {
@@ -312,12 +332,14 @@ export async function askBiometric(request: BiometricRequest, finish: Finish): P
         if (port.name !== id || port.sender?.url !== url || port.sender.id !== browser.runtime.id)
           return;
         ports.set(id, port);
-        port.onDisconnect.addListener(cancel);
+        trace('worker', 'window connected, sending request');
+        port.onDisconnect.addListener(cancel('window port closed'));
         port.postMessage({ request });
         port.onMessage.addListener((message: unknown) => {
           // The window pings while the browser's prompt is up, so Chrome keeps this worker
           // (and this request) alive however long Touch ID takes.
           if (message === 'ping') {
+            trace('worker', 'ping');
             try {
               port.postMessage('pong');
             } catch {
@@ -331,9 +353,10 @@ export async function askBiometric(request: BiometricRequest, finish: Finish): P
         windowId = win.id;
         if (finished && windowId !== undefined)
           void browser.windows.remove(windowId).catch(() => undefined);
-      }, cancel);
+      }, cancel('window not created'));
     });
   } finally {
+    trace('worker', 'request closed');
     finished = true;
     clearTimeout(timeout);
     live.delete(id);
