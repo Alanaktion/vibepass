@@ -160,12 +160,121 @@ export interface BiometricAnswer {
 
 export type BiometricReply = { done: true } | { error: string };
 
-function isAnswer(message: unknown, id: string): message is BiometricAnswer {
+type Finish = (result: BiometricResult, step: (step: string) => void) => Promise<void>;
+
+/** Finishes a request from its saved copy, when the worker that asked has since restarted. */
+export type ResumeBiometric = (
+  request: BiometricRequest,
+  result: BiometricResult,
+  step: (step: string) => void,
+) => Promise<void>;
+
+/**
+ * The request in flight, in `storage.session`. Chrome can stop and restart the worker while the
+ * Touch ID sheet is up (seen on macOS); the restarted worker finishes the request from this copy.
+ * It holds no secrets: a PRF salt, or a single-use gate challenge.
+ */
+interface Pending {
+  id: string;
+  url: string;
+  request: BiometricRequest;
+}
+const PENDING_KEY = 'biometricPending';
+const startedAt = Date.now();
+
+/** Answer handlers of requests this worker instance started, by window id. */
+const live = new Map<
+  string,
+  (result: unknown, step: (step: string) => void) => Promise<BiometricReply>
+>();
+/** Ports of the windows this worker instance talks to, for step reports. */
+const ports = new Map<string, Runtime.Port>();
+
+async function clearPending(id: string): Promise<void> {
+  const stored = (await browser.storage.session.get(PENDING_KEY))[PENDING_KEY] as
+    Pending | undefined;
+  if (stored?.id === id) await browser.storage.session.remove(PENDING_KEY);
+}
+
+function isAnswer(message: unknown): message is BiometricAnswer {
   return (
     typeof message === 'object' &&
     message !== null &&
-    (message as Partial<BiometricAnswer>).biometricAnswer === id
+    typeof (message as Partial<BiometricAnswer>).biometricAnswer === 'string'
   );
+}
+
+function stepFor(id: string): (step: string) => void {
+  return (name) => {
+    try {
+      ports.get(id)?.postMessage({ step: name });
+    } catch {
+      // The window is gone.
+    }
+  };
+}
+
+async function settle(result: unknown, finish: Finish, step: (s: string) => void) {
+  if (!isResult(result)) {
+    log.warn('biometric window sent an unexpected answer');
+    const keys =
+      typeof result === 'object' && result !== null ? Object.keys(result).join(',') : typeof result;
+    return { error: `Vibepass couldn’t read that answer (${keys}). Try again.` };
+  }
+  step('received');
+  try {
+    await finish(result, step);
+  } catch (error) {
+    log.warn('biometric answer not accepted');
+    return { error: error instanceof Error ? error.message : 'That didn’t work. Try again.' };
+  }
+  return { done: true } as const;
+}
+
+/**
+ * Take the biometric window's answers. Register at the top level of the worker, so a worker
+ * that Chrome restarted mid-request still hears the answer and finishes it with `resume`.
+ */
+export function listenForBiometricAnswers(resume: ResumeBiometric, done?: () => void): void {
+  browser.runtime.onMessage.addListener(
+    (message: unknown, sender: Runtime.MessageSender): Promise<BiometricReply> | undefined => {
+      if (!isAnswer(message)) return undefined;
+      const id = message.biometricAnswer;
+      if (sender.id !== browser.runtime.id) return Promise.resolve({ error: 'Untrusted sender' });
+      const handle = live.get(id);
+      if (handle) {
+        const expected = `${browser.runtime.getURL('popup/index.html')}?${BIOMETRIC_PARAM}=${id}`;
+        if (sender.url !== expected) return Promise.resolve({ error: 'Untrusted sender' });
+        return handle(message.result, stepFor(id));
+      }
+      return resumePending(id, message.result, sender, resume, done);
+    },
+  );
+}
+
+async function resumePending(
+  id: string,
+  result: unknown,
+  sender: Runtime.MessageSender,
+  resume: ResumeBiometric,
+  done?: () => void,
+): Promise<BiometricReply> {
+  const pending = (await browser.storage.session.get(PENDING_KEY))[PENDING_KEY] as
+    Pending | undefined;
+  if (pending?.id !== id) {
+    const uptime = Math.round((Date.now() - startedAt) / 1000);
+    return {
+      error: `Vibepass restarted in the background and lost this request (up ${String(uptime)}s). Close this window and try again from Settings.`,
+    };
+  }
+  if (sender.url !== pending.url) return { error: 'Untrusted sender' };
+  log.warn('finishing a biometric request after a worker restart');
+  const reply = await settle(result, (r, step) => resume(pending.request, r, step), stepFor(id));
+  if ('done' in reply) {
+    await clearPending(id);
+    done?.();
+  }
+  return reply;
 }
 
 /**
@@ -173,61 +282,36 @@ function isAnswer(message: unknown, id: string): message is BiometricAnswer {
  * (wrong passkey, or the worker can't use the answer) is shown in the window, which can retry.
  *
  * The request goes out over a port only that window can open. The answer comes back as a
- * one-shot message with a direct reply: on some Macs the window's messages on the port never
- * reached the worker after the Touch ID sheet, while one-shot messages do.
+ * one-shot message with a direct reply (see listenForBiometricAnswers), which also reaches a
+ * worker that Chrome restarted while the Touch ID sheet was up.
  */
-export async function askBiometric(
-  request: BiometricRequest,
-  finish: (result: BiometricResult, step: (step: string) => void) => Promise<void>,
-): Promise<void> {
+export async function askBiometric(request: BiometricRequest, finish: Finish): Promise<void> {
   const id = crypto.randomUUID();
   const url = `${browser.runtime.getURL('popup/index.html')}?${BIOMETRIC_PARAM}=${id}`;
   let windowId: number | undefined;
   let finished = false;
   let listener: ((port: Runtime.Port) => void) | undefined;
-  let answerListener:
-    | ((message: unknown, sender: Runtime.MessageSender) => Promise<BiometricReply> | undefined)
-    | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  let windowPort: Runtime.Port | undefined;
-  const step = (name: string) => {
-    try {
-      windowPort?.postMessage({ step: name });
-    } catch {
-      // The window is gone.
-    }
-  };
+  const pending: Pending = { id, url, request };
+  await browser.storage.session.set({ [PENDING_KEY]: pending });
   try {
     await new Promise<void>((resolve, reject) => {
       const cancel = () => {
         reject(new Error('Biometric unlock was cancelled'));
       };
       timeout = setTimeout(cancel, TIMEOUT_MS);
-      const handle = async (result: unknown): Promise<BiometricReply> => {
-        if (!isResult(result)) {
-          log.warn('biometric window sent an unexpected answer');
-          const keys =
-            typeof result === 'object' && result !== null
-              ? Object.keys(result).join(',')
-              : typeof result;
-          return { error: `Vibepass couldn’t read that answer (${keys}). Try again.` };
+      live.set(id, async (result, step) => {
+        const reply = await settle(result, finish, step);
+        if ('done' in reply) {
+          await clearPending(id);
+          resolve();
         }
-        step('received');
-        try {
-          await finish(result, step);
-        } catch (error) {
-          log.warn('biometric answer not accepted');
-          return {
-            error: error instanceof Error ? error.message : 'That didn’t work. Try again.',
-          };
-        }
-        resolve();
-        return { done: true };
-      };
+        return reply;
+      });
       listener = (port) => {
         if (port.name !== id || port.sender?.url !== url || port.sender.id !== browser.runtime.id)
           return;
-        windowPort = port;
+        ports.set(id, port);
         port.onDisconnect.addListener(cancel);
         port.postMessage({ request });
         port.onMessage.addListener((message: unknown) => {
@@ -242,15 +326,7 @@ export async function askBiometric(
           }
         });
       };
-      answerListener = (message, sender) => {
-        if (!isAnswer(message, id)) return undefined;
-        if (sender.url !== url || sender.id !== browser.runtime.id) {
-          return Promise.resolve({ error: 'Untrusted sender' });
-        }
-        return handle(message.result);
-      };
       browser.runtime.onConnect.addListener(listener);
-      browser.runtime.onMessage.addListener(answerListener);
       void browser.windows.create({ type: 'popup', url, width: 420, height: 360 }).then((win) => {
         windowId = win.id;
         if (finished && windowId !== undefined)
@@ -260,8 +336,12 @@ export async function askBiometric(
   } finally {
     finished = true;
     clearTimeout(timeout);
+    live.delete(id);
+    ports.delete(id);
     if (listener) browser.runtime.onConnect.removeListener(listener);
-    if (answerListener) browser.runtime.onMessage.removeListener(answerListener);
+    const stored = (await browser.storage.session.get(PENDING_KEY))[PENDING_KEY] as
+      Pending | undefined;
+    if (stored?.id === id) await browser.storage.session.remove(PENDING_KEY);
     // Let the window's reply go out before the window goes.
     await new Promise((r) => setTimeout(r, 100));
     if (windowId !== undefined) await browser.windows.remove(windowId).catch(() => undefined);

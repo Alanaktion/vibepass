@@ -22,7 +22,7 @@ import { generatorStore } from '../storage/generator';
 import { sessionStore } from '../storage/session';
 import { pinStore } from '../storage/pin';
 import { biometricStore } from '../storage/biometric';
-import { askBiometric } from './biometric';
+import { askBiometric, listenForBiometricAnswers } from './biometric';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '../storage/settings';
 import { vaultCache } from '../storage/vault-cache';
 import { VaultState } from '../vault/state';
@@ -30,7 +30,7 @@ import { createAutofill } from './autofill';
 import { createPasskeys } from './passkeys';
 import { AUTO_LOCK_ALARM, createAutoLock } from './autolock';
 import { CLIPBOARD_ALARM, createClipboard } from './clipboard';
-import { createHandlers } from './handlers';
+import { createHandlers, finishBiometricFor } from './handlers';
 import { listenForPopups } from './reprompt';
 import { createRouter } from './router';
 import { VaultService } from './service';
@@ -161,6 +161,10 @@ const route = createRouter(
 // Listeners must be registered synchronously at the top level so an MV3 worker that is woken
 // by an event can receive it.
 browser.runtime.onMessage.addListener(route);
+// The biometric window's answers, including ones for a request a stopped worker started.
+listenForBiometricAnswers(finishBiometricFor(service, undefined, { restarted: true }), () => {
+  void browser.action.openPopup().catch(() => undefined);
+});
 // Frames registered for autofill belong to the tab; forget them with it.
 browser.tabs.onRemoved.addListener((tabId) => {
   autofill.tabClosed(tabId);

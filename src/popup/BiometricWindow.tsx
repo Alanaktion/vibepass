@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import browser, { type Runtime } from '../shared/browser';
+import browser from '../shared/browser';
 import { fromBase64, toBase64 } from '../crypto/kdf';
 import type { BiometricReply, BiometricRequest } from '../background/biometric';
 import { biometricSupport } from './biometric';
@@ -194,7 +194,7 @@ export function BiometricWindow({ id }: { id: string }) {
     setStepState(value);
   };
   const [error, setError] = useState('');
-  const portRef = useRef<Runtime.Port | null>(null);
+  const requestRef = useRef<BiometricRequest | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** Answers to the keep-alive pings: proof the worker still hears this window. */
   const pongsRef = useRef(0);
@@ -319,6 +319,7 @@ export function BiometricWindow({ id }: { id: string }) {
         return;
       }
       if (message.request) {
+        requestRef.current = message.request;
         setRequest(message.request);
         void runRef.current(message.request);
       }
@@ -330,10 +331,13 @@ export function BiometricWindow({ id }: { id: string }) {
       }
     });
     connection.onDisconnect.addListener(() => {
+      // Chrome stopped the worker. The request is saved, so a restarted worker still takes
+      // the answer; only a window that never got its request has nothing to do.
       clearInterval(ping);
-      window.close();
+      if (!requestRef.current) {
+        setError('Vibepass restarted in the background. Close this window and try again.');
+      }
     });
-    portRef.current = connection;
     return () => {
       clearInterval(ping);
       connection.disconnect();

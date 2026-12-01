@@ -186,6 +186,53 @@ try {
   const gateUnlocked = await gateUnlocking;
   check('gate mode unlocks with a verified signature', gateUnlocked?.state === 'unlocked');
   check('the vault has items after gate unlock', (gateUnlocked?.itemCount ?? 0) > 0);
+
+  // Chrome can stop the worker while the Touch ID sheet is up (seen on macOS). The window's
+  // answer must still finish setup, in the restarted worker.
+  await send('biometric:remove');
+  const restartEnrolling = send('biometric:enroll').catch(() => null);
+  const latePage = await context.waitForEvent('page', {
+    predicate: (p) => p.url().includes('biometric='),
+  });
+  const lateCdp = await context.newCDPSession(latePage);
+  await lateCdp.send('WebAuthn.enable', { enableUI: false });
+  // With no authenticator the first try fails; then stop the worker and add one.
+  await latePage.waitForFunction(
+    () => {
+      const button = document.querySelector('button.primary');
+      return button !== null && !button.hasAttribute('disabled');
+    },
+    null,
+    { timeout: 70_000 },
+  );
+  const sw = await context.newCDPSession(popup);
+  await sw.send('ServiceWorker.enable');
+  await sw.send('ServiceWorker.stopAllWorkers');
+  await new Promise((r) => setTimeout(r, 1000));
+  await lateCdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      ctap2Version: 'ctap2_1',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasPrf: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const late = { page: latePage };
+  const lateClosed = late.page.waitForEvent('close', { timeout: 20_000 }).then(
+    () => true,
+    () => false,
+  );
+  await late.page.getByRole('button', { name: 'Try again' }).click();
+  const closedAfterRestart = await lateClosed;
+  if (!closedAfterRestart) console.log(await late.page.locator('main').innerText());
+  await restartEnrolling;
+  check('setup finishes in a restarted worker', closedAfterRestart);
+  const afterRestart = await send('vault:status');
+  check('biometric unlock is on after the restart', afterRestart?.biometric === true);
 } catch (error) {
   console.error(error);
   check('ran to the end', false);

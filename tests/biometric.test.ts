@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import browser from 'webextension-polyfill';
-import { createHandlers } from '../src/background/handlers';
+import { createHandlers, finishBiometricFor } from '../src/background/handlers';
 import {
+  listenForBiometricAnswers,
   unlockRpId,
   type BiometricRequest,
   type BiometricResult,
@@ -122,6 +123,39 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
     } finally {
       contains.mockResolvedValue(false);
     }
+  });
+
+  it('finishes setup after the background restarted while Touch ID was up', async () => {
+    const { service, deps } = setup();
+    await service.login(LOGIN);
+    const id = 'f00d';
+    const url = `chrome-extension://test-extension-id/popup/index.html?biometric=${id}`;
+    await browser.storage.session.set({
+      biometricPending: { id, url, request: { mode: 'enroll', salt: 'c2FsdA==' } },
+    });
+    const addListener = vi.mocked(browser.runtime.onMessage.addListener);
+    addListener.mockClear();
+    const reopened = vi.fn();
+    listenForBiometricAnswers(
+      finishBiometricFor(service, undefined, { restarted: true }),
+      reopened,
+    );
+    const listener = addListener.mock.calls[0]![0] as (
+      message: unknown,
+      sender: { id: string; url: string },
+    ) => Promise<unknown> | undefined;
+    const sender = { id: 'test-extension-id', url };
+    const answer = { biometricAnswer: id, result: { credentialId: CREDENTIAL, prf: PRF } };
+
+    expect(listener({ type: 'vault:status' }, sender)).toBeUndefined();
+    expect(await listener(answer, { ...sender, url: `${url}x` })).toEqual({
+      error: 'Untrusted sender',
+    });
+    expect(await listener(answer, sender)).toEqual({ done: true });
+    expect(deps.stored.biometric).toMatchObject({ mode: 'prf', credentialId: CREDENTIAL });
+    expect(reopened).toHaveBeenCalled();
+    // Single use: the saved request is gone.
+    expect(await listener(answer, sender)).toMatchObject({ error: /lost this request/ });
   });
 
   describe('gate mode, for stores without PRF', () => {

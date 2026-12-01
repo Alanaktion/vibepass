@@ -8,9 +8,14 @@ import type { Handlers } from './router';
 import type { VaultService } from './service';
 import type { createAutofill } from './autofill';
 import type { createPasskeys } from './passkeys';
-import { unlockRpId, type askBiometric } from './biometric';
+import {
+  unlockRpId,
+  type askBiometric,
+  type BiometricRequest,
+  type ResumeBiometric,
+} from './biometric';
 import browser from '../shared/browser';
-import { toBase64 } from '../crypto';
+import { fromBase64, toBase64 } from '../crypto';
 
 export interface BackgroundContext {
   vault: VaultState;
@@ -46,6 +51,46 @@ function topFrameTab(sender: Runtime.MessageSender): { tabId: number; url: strin
 /** Opening the popup checks for vault changes, at most this often. */
 const POPUP_SYNC_INTERVAL_MS = 60_000;
 
+/**
+ * Finish a biometric request with the window's answer: save the new passkey (PRF or gate mode),
+ * or unlock with it. Also used by a restarted worker (see listenForBiometricAnswers).
+ */
+export function finishBiometricFor(
+  service: VaultService,
+  extensionOrigin?: string,
+  { restarted = false } = {},
+): ResumeBiometric {
+  return async (request, result, step) => {
+    service.biometricStep = step;
+    const rpId = request.rpId;
+    if (request.mode === 'enroll') {
+      // A store without PRF answers with its public key: gate mode (see storage/biometric.ts).
+      if ('prf' in result) {
+        await service.enrollBiometric(result.credentialId, request.salt, result.prf, rpId);
+        return;
+      }
+      if ('publicKey' in result) {
+        await service.enrollBiometricGate(result.credentialId, result.publicKey, rpId);
+        return;
+      }
+    } else if (request.mode === 'unlock' && 'prf' in result) {
+      await service.unlockWithBiometric(result.credentialId, result.prf);
+      return;
+    } else if (request.mode === 'verify' && 'assertion' in result) {
+      const origin = extensionOrigin ?? new URL(browser.runtime.getURL('')).origin;
+      await service.unlockWithBiometricGate(
+        result.credentialId,
+        result.assertion,
+        origin,
+        // Only a restarted worker lost the challenge it handed out; it kept a copy.
+        restarted ? fromBase64(request.challenge) : undefined,
+      );
+      return;
+    }
+    throw new Error('Try again.');
+  };
+}
+
 /** Message handlers. They stay thin: VaultService owns the order of operations. */
 export function createHandlers(ctx: BackgroundContext): Handlers {
   const { vault, search, service } = ctx;
@@ -76,6 +121,7 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'pin:remove': () => service.removePin(),
     'biometric:enroll': async () => {
       const ask = need(ctx.biometric, 'Biometric unlock');
+      const finish = finishBiometricFor(service, ctx.extensionOrigin);
       const salt = toBase64(crypto.getRandomValues(new Uint8Array(32)));
       const serverUrl = service.serverUrl;
       const rpId = serverUrl ? await (ctx.unlockRpId ?? unlockRpId)(serverUrl) : undefined;
@@ -84,36 +130,22 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
           'Firefox can use Touch ID only when your server has a domain name, not an IP address.',
         );
       }
-      await ask(
-        { mode: 'enroll', salt, ...(rpId === undefined ? {} : { rpId }) },
-        async (result, step) => {
-          service.biometricStep = step;
-          // A store without PRF answers with its public key: gate mode (see storage/biometric.ts).
-          if ('prf' in result) {
-            await service.enrollBiometric(result.credentialId, salt, result.prf, rpId);
-          } else if ('publicKey' in result) {
-            await service.enrollBiometricGate(result.credentialId, result.publicKey, rpId);
-          } else {
-            throw new Error('Try again.');
-          }
-        },
-      );
+      const request: BiometricRequest = {
+        mode: 'enroll',
+        salt,
+        ...(rpId === undefined ? {} : { rpId }),
+      };
+      await ask(request, (result, step) => finish(request, result, step));
       // The popup closed when the window took focus; bring it back to show the result.
       void ctx.openPopup?.().catch(() => undefined);
       return service.status();
     },
     'biometric:unlock': async () => {
       const ask = need(ctx.biometric, 'Biometric unlock');
+      const finish = finishBiometricFor(service, ctx.extensionOrigin);
       const saved = await service.biometricRequest();
       if (!saved) throw new Error('Biometric unlock is off. Unlock with your master password.');
-      const origin = ctx.extensionOrigin ?? new URL(browser.runtime.getURL('')).origin;
-      await ask(saved, async (result, step) => {
-        service.biometricStep = step;
-        if ('prf' in result) await service.unlockWithBiometric(result.credentialId, result.prf);
-        else if ('assertion' in result) {
-          await service.unlockWithBiometricGate(result.credentialId, result.assertion, origin);
-        } else throw new Error('Try again.');
-      });
+      await ask(saved, (result, step) => finish(saved, result, step));
       void ctx.openPopup?.().catch(() => undefined);
       return service.status();
     },

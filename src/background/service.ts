@@ -496,10 +496,15 @@ export class VaultService {
   }
 
   /** Gate mode: unlock after checking the passkey signed this unlock's challenge. */
+  /**
+   * @param issued the challenge as handed out, when the background restarted since
+   *   `biometricRequest` (it was kept in `storage.session`, see askBiometric). Single use.
+   */
   async unlockWithBiometricGate(
     credentialId: string,
     assertion: BiometricAssertion,
     origin: string,
+    issued?: Uint8Array,
   ): Promise<VaultStatus> {
     await this.ready;
     const account = this.vault.currentAccount;
@@ -507,7 +512,7 @@ export class VaultService {
     if (!account) throw new Error('Log in first');
     if (record?.mode !== 'gate') throw new Error('Try again.');
     // The challenge stays for retries in the same window; a new request replaces it.
-    const challenge = this.gateChallenge;
+    const challenge = this.gateChallenge ?? issued ?? null;
     if (!challenge) throw new Error('That took too long. Try again.');
     if (credentialId !== record.credentialId) {
       throw new Error('That passkey isn’t the one Vibepass saved. Try again.');
