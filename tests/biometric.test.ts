@@ -78,6 +78,7 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
     const { service, vault, search } = setup();
     await service.login(LOGIN);
     const requests: BiometricRequest[] = [];
+    const steps: string[] = [];
     const handlers = createHandlers({
       vault,
       search,
@@ -86,13 +87,14 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
       biometric: async (request, finish) => {
         requests.push(request);
         const result: BiometricResult = { credentialId: CREDENTIAL, prf: PRF };
-        await finish(result);
+        await finish(result, (step) => steps.push(step));
       },
     });
     const sender = {};
     const enrolled = await handlers['biometric:enroll'](undefined, sender);
     expect(enrolled.biometric).toBe(true);
     expect(requests[0]).toMatchObject({ mode: 'enroll', rpId: 'vault.example.com' });
+    expect(steps).toContain('starting setup');
     await service.lock();
     const unlocked = await handlers['biometric:unlock'](undefined, sender);
     expect(unlocked.state).toBe('unlocked');

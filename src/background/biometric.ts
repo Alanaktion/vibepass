@@ -158,7 +158,7 @@ function toB64Url(bytes: Uint8Array): string {
  */
 export async function askBiometric(
   request: BiometricRequest,
-  finish: (result: BiometricResult) => Promise<void>,
+  finish: (result: BiometricResult, step: (step: string) => void) => Promise<void>,
 ): Promise<void> {
   const id = crypto.randomUUID();
   const url = `${browser.runtime.getURL('popup/index.html')}?${BIOMETRIC_PARAM}=${id}`;
@@ -185,7 +185,15 @@ export async function askBiometric(
             log.warn('biometric window sent an unexpected answer');
             return;
           }
-          finish(message).then(
+          const step = (name: string) => {
+            try {
+              port.postMessage({ step: name });
+            } catch {
+              // The window is gone.
+            }
+          };
+          step('received');
+          finish(message, step).then(
             () => {
               try {
                 port.postMessage({ done: true });

@@ -186,6 +186,13 @@ export function BiometricWindow({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   /** The browser's prompt is done and Vibepass is finishing up. */
   const [finishing, setFinishing] = useState(false);
+  /** The worker's last reported step, shown while finishing so a stall says where it is. */
+  const [step, setStepState] = useState('');
+  const stepRef = useRef('');
+  const setStep = (value: string) => {
+    stepRef.current = value;
+    setStepState(value);
+  };
   const [error, setError] = useState('');
   const portRef = useRef<Runtime.Port | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -195,13 +202,14 @@ export function BiometricWindow({ id }: { id: string }) {
 
   /** The worker closes this window when it's done; if it doesn't answer, let the user retry. */
   function waitForWorker() {
+    setStep('');
     setFinishing(true);
     clearTimeout(watchdogRef.current);
     watchdogRef.current = setTimeout(() => {
       setError(
         disconnectedRef.current
           ? 'Vibepass restarted in the background. Close this window and try again.'
-          : 'Vibepass didn’t finish. Try again.',
+          : `Vibepass didn’t finish${stepRef.current ? ` (stopped at: ${stepRef.current})` : ' (no answer)'}. Try again.`,
       );
       setBusy(false);
       setFinishing(false);
@@ -269,7 +277,16 @@ export function BiometricWindow({ id }: { id: string }) {
       }
     }, 10_000);
     connection.onMessage.addListener((value: unknown) => {
-      const message = value as { request?: BiometricRequest; error?: string; done?: boolean };
+      const message = value as {
+        request?: BiometricRequest;
+        error?: string;
+        done?: boolean;
+        step?: string;
+      };
+      if (message.step) {
+        setStep(message.step);
+        return;
+      }
       if (message.done) {
         clearTimeout(watchdogRef.current);
         window.close();
@@ -304,7 +321,7 @@ export function BiometricWindow({ id }: { id: string }) {
       <h1>{action}</h1>
       <p class="muted">
         {finishing
-          ? 'Finishing…'
+          ? `Finishing… ${step ? `(${step})` : '(sent to Vibepass)'}`
           : busy
             ? `Follow your browser’s prompt to use ${label}.`
             : 'Vibepass needs you to confirm.'}

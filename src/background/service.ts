@@ -179,6 +179,8 @@ export class VaultService {
   private gateReady = false;
   /** Gate mode: the challenge the current unlock window must sign. */
   private gateChallenge: Uint8Array | null = null;
+  /** Reports biometric setup and unlock steps to the window, so a stall shows where it is. */
+  biometricStep: ((step: string) => void) | undefined;
 
   constructor(
     private readonly vault: VaultState,
@@ -341,9 +343,12 @@ export class VaultService {
 
   /** Offline unlock from the cache, or a first sync when there is none. */
   private async openVault(userKey: SymmetricKey, account: Account): Promise<void> {
+    this.biometricStep?.('starting the session');
     await this.startSession(userKey, null);
+    this.biometricStep?.('reading the vault cache');
     const cached = await this.deps.cache.read(account.userId);
     if (cached) {
+      this.biometricStep?.('decrypting the vault');
       await this.showVault(cached);
       this.notify();
       void this.backgroundSync(true);
@@ -393,6 +398,7 @@ export class VaultService {
     const account = this.vault.currentAccount;
     const userKey = this.vault.key;
     if (!account || !userKey) throw new CodedError('Vibepass is locked', 'locked');
+    this.biometricStep?.('starting setup');
     const prfBytes = fromBase64(prf);
     const wrapping = await keyFromPrf(prfBytes);
     prfBytes.fill(0);
@@ -428,6 +434,7 @@ export class VaultService {
     publicKey: string,
     rpId?: string,
   ): Promise<VaultStatus> {
+    this.biometricStep?.('starting setup');
     await this.ready;
     const account = this.vault.currentAccount;
     const userKey = this.vault.key;
@@ -439,10 +446,13 @@ export class VaultService {
       ...(rpId === undefined ? {} : { rpId }),
       publicKey,
     };
+    this.biometricStep?.('saving');
     await this.deps.biometric.clear();
     await this.deps.biometric.save(record);
     this.biometric = record;
+    this.biometricStep?.('making the in-memory key');
     await this.armGate(userKey);
+    this.biometricStep?.('done');
     this.publishBiometric();
     this.notify();
     return this.vault.status();
@@ -502,10 +512,12 @@ export class VaultService {
     if (credentialId !== record.credentialId) {
       throw new Error('That passkey isn’t the one Vibepass saved. Try again.');
     }
+    this.biometricStep?.('checking the signature');
     const ok = await verifyAssertion(assertion, fromBase64(record.publicKey), challenge, origin);
     if (!ok)
       throw new Error('That didn’t unlock Vibepass. Try again, or use your master password.');
     this.gateChallenge = null;
+    this.biometricStep?.('loading the in-memory key');
     const gate = await this.deps.biometric.loadGate();
     if (!gate) {
       this.gateReady = false;
@@ -541,8 +553,10 @@ export class VaultService {
     if (this.biometric?.mode !== 'gate') return;
     const gateKey = await makeCipherKey();
     try {
+      this.biometricStep?.('wrapping the key');
       const protectedUserKey = await wrapKey(userKey, gateKey);
       this.assertKey(userKey);
+      this.biometricStep?.('storing the in-memory key');
       await this.deps.biometric.saveGate({ key: toBase64(gateKey), protectedUserKey });
     } finally {
       gateKey.fill(0);

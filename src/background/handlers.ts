@@ -86,7 +86,8 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       }
       await ask(
         { mode: 'enroll', salt, ...(rpId === undefined ? {} : { rpId }) },
-        async (result) => {
+        async (result, step) => {
+          service.biometricStep = step;
           // A store without PRF answers with its public key: gate mode (see storage/biometric.ts).
           if ('prf' in result) {
             await service.enrollBiometric(result.credentialId, salt, result.prf, rpId);
@@ -106,7 +107,8 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const saved = await service.biometricRequest();
       if (!saved) throw new Error('Biometric unlock is off. Unlock with your master password.');
       const origin = ctx.extensionOrigin ?? new URL(browser.runtime.getURL('')).origin;
-      await ask(saved, async (result) => {
+      await ask(saved, async (result, step) => {
+        service.biometricStep = step;
         if ('prf' in result) await service.unlockWithBiometric(result.credentialId, result.prf);
         else if ('assertion' in result) {
           await service.unlockWithBiometricGate(result.credentialId, result.assertion, origin);
