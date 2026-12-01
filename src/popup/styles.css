@@ -41,7 +41,11 @@ body {
   background: var(--bg);
 }
 
+/* Chrome injects its own stylesheet into extension pages that sets the body's font to 75%
+   and a different face, which shrank every em-sized thing to 9.75px. Restate both here. */
 body {
+  font-family: inherit;
+  font-size: 1rem;
   margin: 0;
   width: 360px;
   background: var(--bg);
