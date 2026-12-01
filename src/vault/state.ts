@@ -34,6 +34,14 @@ export class VaultState {
   private pinStatus: PinStatus = NO_PIN;
   private biometric = false;
   private biometricReady = false;
+  private live = false;
+
+  /** Live sync's connection, for the status line. Returns whether it changed. */
+  setLiveSync(on: boolean): boolean {
+    if (this.live === on) return false;
+    this.live = on;
+    return true;
+  }
 
   setBiometric(on: boolean, ready: boolean): void {
     this.biometric = on;
@@ -62,6 +70,7 @@ export class VaultState {
       pin: this.account ? this.pinStatus : NO_PIN,
       biometric: this.account !== null && this.biometric,
       biometricReady: this.account !== null && this.biometricReady,
+      liveSync: this.userKey !== null && this.live,
     };
   }
 

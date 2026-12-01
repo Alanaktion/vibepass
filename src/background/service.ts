@@ -43,6 +43,7 @@ import type { PinDeps, PinEnvelope, PinRecord } from '../storage/pin';
 import type { BiometricDeps, BiometricRecord } from '../storage/biometric';
 import { verifyAssertion, type BiometricAssertion, type BiometricRequest } from './biometric';
 import type { SearchIndex } from '../search';
+import type { LiveSyncTarget } from './live-sync';
 import type { CachedVault } from '../storage/vault-cache';
 import type { Account } from '../storage/account';
 import { activeOptions, HISTORY_LIMIT, type StoredGeneratorOptions } from '../storage/generator';
@@ -170,6 +171,8 @@ export class VaultService {
   /** Popup sessions that already passed the master password re-prompt. */
   readonly grants = new RepromptGrants();
   private syncing: Promise<void> | null = null;
+  /** A token refresh in flight: live sync and a sync often need one at the same moment. */
+  private refreshing: { key: SymmetricKey; token: Promise<string> } | null = null;
   /** PIN unlock settings for the current account, mirrored from storage. */
   private pin: PinRecord | null = null;
   /** Whether the memory-only PIN envelope exists (PIN unlock until the browser restarts). */
@@ -879,6 +882,27 @@ export class VaultService {
     this.notify();
   }
 
+  /** Where live sync connects, with a fresh access token. Null while locked. */
+  async liveSyncTarget(): Promise<LiveSyncTarget | null> {
+    await this.ready;
+    const account = this.vault.currentAccount;
+    const key = this.vault.key;
+    if (!account || !key) return null;
+    const api = this.deps.createApi(account.serverUrl);
+    const accessToken = await this.accessToken(api, account, key);
+    return {
+      url: api.notificationsUrl,
+      accessToken,
+      deviceId: await this.deps.account.deviceId(),
+      userId: account.userId,
+    };
+  }
+
+  /** Live sync connected or dropped: tell open popups. */
+  setLiveSync(on: boolean): void {
+    if (this.vault.setLiveSync(on) && this.vault.isUnlocked) this.notify();
+  }
+
   /** The revision endpoint is an optimization; a server without it still syncs. */
   private async tryRevision(api: ApiClient): Promise<number | null> {
     try {
@@ -989,6 +1013,23 @@ export class VaultService {
     if (session?.accessToken && session.accessTokenExpiresAt - TOKEN_SKEW_MS > this.deps.now()) {
       return session.accessToken;
     }
+    if (this.refreshing?.key !== userKey) {
+      const refreshing = {
+        key: userKey,
+        token: this.refreshAccessToken(api, account, userKey).finally(() => {
+          if (this.refreshing === refreshing) this.refreshing = null;
+        }),
+      };
+      this.refreshing = refreshing;
+    }
+    return this.refreshing.token;
+  }
+
+  private async refreshAccessToken(
+    api: ApiClient,
+    account: Account,
+    userKey: SymmetricKey,
+  ): Promise<string> {
     if (!account.refreshToken) throw new ApiError('Your session expired. Log in again.', 401);
     const refreshToken = await decryptString(account.refreshToken, userKey);
     this.assertKey(userKey);
@@ -1008,7 +1049,7 @@ export class VaultService {
       userKey,
       accessToken: token.access_token,
       accessTokenExpiresAt: this.deps.now() + token.expires_in * 1000,
-      revision: session?.revision ?? null,
+      revision: this.session?.revision ?? null,
     };
     await this.deps.session.save(this.session);
     this.assertKey(userKey);

@@ -152,9 +152,11 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   organization items, re-prompt, autofill, and clipboard clearing.
 > - Search benchmark: 5,000 items index in about 80 ms; the slowest query takes about 16 ms.
 > - Deferred, with reasons:
->   - **Live updates via the notifications hub.** Sync polls the cheap revision-date endpoint
->     every 5 minutes and when the popup opens, and only downloads the vault when it changed.
->     The SignalR hub (MessagePack over WebSocket) inside an MV3 worker is its own project.
+>   - ~~**Live updates via the notifications hub.**~~ Done 2026-12-01: the worker holds a
+>     SignalR (MessagePack over WebSocket) connection while unlocked and syncs on each push,
+>     about 0.3 s from a change on another device; 5-minute polling stays as the fallback.
+>     `scripts/dev/live-sync-check.mjs` passes 7/7 on Vaultwarden 1.37.5, including a worker
+>     restart. Not yet checked against self-hosted Bitwarden or live in Firefox.
 >   - **WebAuthn and Duo two-step login.** Authenticator, email, and YubiKey OTP work; the
 >     others need a browser flow on the vault's origin. The popup says so plainly.
 >   - **Equivalent domains** (google.com and youtube.com as one login) are not applied yet.

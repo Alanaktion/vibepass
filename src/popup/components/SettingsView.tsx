@@ -257,6 +257,7 @@ export function SettingsView({ onBack, onSettings, onOpen }: Props) {
             <>
               <br />
               Last synced {new Date(ctx.status.lastSync).toLocaleString()}
+              {ctx.status.liveSync && ' · Live updates on'}
             </>
           )}
         </p>

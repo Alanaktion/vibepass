@@ -33,6 +33,7 @@ import { AUTO_LOCK_ALARM, createAutoLock } from './autolock';
 import { CLIPBOARD_ALARM, createClipboard } from './clipboard';
 import { createHandlers, finishBiometricFor } from './handlers';
 import { listenForPopups } from './reprompt';
+import { createLiveSync, openWebSocket } from './live-sync';
 import { createRouter } from './router';
 import { VaultService } from './service';
 
@@ -61,9 +62,24 @@ const service = new VaultService(vault, search, {
   onStatus: (status) => {
     // A login waiting for the save banner must not outlive the unlocked vault.
     if (status.state !== 'unlocked') autofill.clearPending();
+    liveSync.update(status);
     const event: StatusEvent = { source: 'vibepass', type: 'event:status', payload: status };
     // No popup open is the normal case, so a missing receiver is not an error.
     browser.runtime.sendMessage(event).catch(() => undefined);
+  },
+});
+
+// Pushes from the server's notifications hub; the sync alarm below stays as the fallback.
+const liveSync = createLiveSync({
+  target: () => service.liveSyncTarget(),
+  openSocket: openWebSocket,
+  sync: () => service.backgroundSync(true),
+  catchUp: () => service.backgroundSync(),
+  logout: async () => {
+    await service.logout();
+  },
+  onConnected: (connected) => {
+    service.setLiveSync(connected);
   },
 });
 
@@ -201,7 +217,13 @@ browser.storage.onChanged.addListener((changes, area) => {
 browser.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === AUTO_LOCK_ALARM) void service.lock();
   if (alarm.name === CLIPBOARD_ALARM) void clipboard.clearIfDue();
-  if (alarm.name === SYNC_ALARM) void service.backgroundSync();
+  if (alarm.name === SYNC_ALARM) {
+    void service.backgroundSync();
+    // The alarm also wakes a stopped worker; reconnect the hub if it dropped.
+    void service.status().then((status) => {
+      liveSync.update(status);
+    });
+  }
 });
 
 browser.commands.onCommand.addListener((command, tab) => {
@@ -222,7 +244,15 @@ browser.commands.onCommand.addListener((command, tab) => {
   })();
 });
 
+self.addEventListener('online', () => {
+  liveSync.retryNow();
+});
+
 // Startup work that doesn't need to block listeners.
+// A restarted worker that is still unlocked reconnects to the hub.
+void service.status().then((status) => {
+  liveSync.update(status);
+});
 void autoLock.apply().catch(() => undefined);
 void clipboard.clearIfDue().catch(() => undefined);
 void browser.alarms.get(SYNC_ALARM).then((existing) => {

@@ -97,6 +97,7 @@ const tabId = /** @type {number} */ (
 try {
   // Log in through the real setup screen.
   await popup.getByLabel('Server URL').fill(serverUrl);
+  await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Email').fill(email);
   await popup.getByLabel('Master password').fill(password);
   let start = Date.now();

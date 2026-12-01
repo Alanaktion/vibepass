@@ -49,6 +49,8 @@ export interface VaultStatus {
    * has been unlocked another way since the browser started.
    */
   biometricReady: boolean;
+  /** Connected to the server's notifications hub, so changes elsewhere arrive right away. */
+  liveSync: boolean;
 }
 
 /** PIN unlock, as the popup needs to know it. Never holds the PIN or anything derived from it. */

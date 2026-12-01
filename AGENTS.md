@@ -30,7 +30,7 @@ status notes current when you finish a milestone.
 | Later            | Passkeys, cards/identities, Safari, etc. | Basic passkeys; card and identity editing and form fill    |
 
 Known gaps carried forward: a live check against self-hosted Bitwarden, Firefox live testing of
-autofill, editing, and passkeys, the notifications hub (sync polls instead), WebAuthn and Duo
+autofill, editing, passkeys, and live sync, WebAuthn and Duo
 two-step login, and expanding the autofill corpus beyond the first three forms.
 
 Autofill on awkward sites: don't reverse-engineer a site first. Check Bitwarden's
@@ -70,6 +70,7 @@ src/
     reprompt.ts  Master password re-prompt, asked once per open popup
     autolock.ts  Idle and system-lock auto-lock
     clipboard.ts Clears copied secrets after the timeout
+    live-sync.ts Notifications hub (SignalR over WebSocket): pushes trigger a sync; polling stays
   popup/       Preact UI: setup, lock, quick find, item view, editor, generator, folders, trash,
                settings
   content/     Content script: field detection (detect.ts, with Bitwarden's heuristics in
@@ -81,7 +82,8 @@ src/
   data/        Published site data, refreshed by scripts/dev/update-site-data.mjs: Bitwarden's
                Map the Web forms map, Apple's password rules and shared-credential groups
   offscreen/   Chrome-only offscreen document that writes the clipboard for the worker
-  api/         Bitwarden server API client: login, sync, cipher and folder writes
+  api/         Bitwarden server API client: login, sync, cipher and folder writes; signalr.ts
+               decodes the notifications hub's MessagePack frames
   crypto/      Thin wrapper over Bitwarden's SDK (WASM): KDF, keys, EncString, generator
   storage/     Settings (storage.local), session key (storage.session), vault cache (IndexedDB)
   search/      MiniSearch quick find, current site first
@@ -242,13 +244,14 @@ node scripts/dev/passkey-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/form-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/frame-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/biometric-check.mjs http://127.0.0.1:8000 live@example.test
+node scripts/dev/live-sync-check.mjs http://127.0.0.1:8000 live@example.test
 ```
 
 See the README for the full Docker command. Vaultwarden rate-limits logins (about 10 a minute),
 so wait between repeated runs (or start it with `-e LOGIN_RATELIMIT_MAX_BURST=1000`), and run
 with `NO_PROXY='*'` behind a proxy. Run the live checks for changes to login, sync, unlock,
 autofill, the inline menu, passkeys, or anything that writes (`write-check.mjs` and
-`passkey-check.mjs`, `form-fill-check.mjs`, and `frame-fill-check.mjs` write to the vault, so only against a throwaway
+`passkey-check.mjs`, `form-fill-check.mjs`, `frame-fill-check.mjs`, and `live-sync-check.mjs` write to the vault, so only against a throwaway
 server).
 
 ## Workflow

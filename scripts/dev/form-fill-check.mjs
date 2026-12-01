@@ -190,6 +190,7 @@ const IDENTITY_FIELDS = [
 
 try {
   await popup.getByLabel('Server URL').fill(serverUrl);
+  await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Email').fill(email);
   await popup.getByLabel('Master password').fill(password);
   await popup.getByRole('button', { name: 'Log in' }).click();

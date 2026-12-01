@@ -107,6 +107,7 @@ describe('background router', () => {
         pin: NO_PIN,
         biometric: false,
         biometricReady: false,
+        liveSync: false,
       },
     });
   });

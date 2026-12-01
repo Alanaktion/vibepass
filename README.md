@@ -156,6 +156,7 @@ src/
     autofill.ts   Fill on gesture; the save and update banner's decisions
     autolock.ts   Idle and system-lock auto-lock
     clipboard.ts  Clears copied secrets after the timeout (offscreen document in Chrome)
+    live-sync.ts  Notifications hub connection: pushes trigger a sync; reconnects with backoff
   popup/        Preact UI: setup, unlock, quick find, item view, editor, generator, folders,
                 trash, settings
   offscreen/    Chrome-only offscreen document that writes the clipboard for the worker
@@ -217,6 +218,14 @@ browser only where it must: Chrome uses `background.service_worker`, Firefox use
   beyond `'self'`.
 - The refresh token is stored encrypted with the user key, so it is useless while locked.
   Unlock works offline from the encrypted IndexedDB cache; sync then runs in the background.
+- Live sync: while unlocked, the worker listens to the server's notifications hub
+  (`/notifications/hub`, SignalR over a WebSocket, the access token in the URL as the official
+  clients send it), so changes made on other devices show up within a second. A push only
+  triggers the normal sync; no vault data comes over the hub. It reconnects with backoff, and
+  the 5-minute revision poll stays on as the fallback. Settings shows "Live updates on" while
+  connected. If the server pushes a log-out (password change, "deauthorize sessions"),
+  Vibepass logs out like the official clients. Behind a reverse proxy, the hub needs WebSocket
+  upgrades passed through.
 
 Passkey registration and sign-in ask for the master password in an extension window when the site requests or prefers user verification. Settings can skip this check for every site. The signed response then reports user presence only, and sites requiring verification may decline it.
 
