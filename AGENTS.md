@@ -94,7 +94,7 @@ scripts/
   build.mjs    One Vite build per entry point, then writes manifest.json per browser
   manifest.mjs Generates the Chrome and Firefox manifests
   dev/         Local Vaultwarden helpers: register, seed, live-check, inline-menu-check,
-               write-check, passkey-check, form-fill-check, frame-fill-check
+               write-check, org-write-check, passkey-check, form-fill-check, frame-fill-check
 tests/         Vitest (happy-dom) tests and fixtures
 docs/          PLAN.md (phased plan) and adr/ (architecture decisions)
 ```
@@ -240,6 +240,7 @@ npm run build:chrome
 node scripts/dev/live-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/inline-menu-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/write-check.mjs http://127.0.0.1:8000 live@example.test
+node scripts/dev/org-write-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/passkey-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/form-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/frame-fill-check.mjs http://127.0.0.1:8000 live@example.test
@@ -250,7 +251,7 @@ node scripts/dev/live-sync-check.mjs http://127.0.0.1:8000 live@example.test
 See the README for the full Docker command. Vaultwarden rate-limits logins (about 10 a minute),
 so wait between repeated runs (or start it with `-e LOGIN_RATELIMIT_MAX_BURST=1000`), and run
 with `NO_PROXY='*'` behind a proxy. Run the live checks for changes to login, sync, unlock,
-autofill, the inline menu, passkeys, or anything that writes (`write-check.mjs` and
+autofill, the inline menu, passkeys, or anything that writes (`write-check.mjs`, `org-write-check.mjs`,
 `passkey-check.mjs`, `form-fill-check.mjs`, `frame-fill-check.mjs`, and `live-sync-check.mjs` write to the vault, so only against a throwaway
 server).
 

@@ -215,8 +215,17 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   restore, a sign-up page with the generated password and the save banner, and the update
 >   banner. The Phase 1 live check (19 of 19) and inline menu check (15 of 15) still pass.
 > - Not yet: self-hosted Bitwarden live (its image can't be pulled in the build environment),
->   Firefox live testing, creating organization items and changing collections, editing SSH
->   key fields (kept as they are on save), and running the live checks in CI.
+>   Firefox live testing, editing SSH key fields (kept as they are on save), and running the
+>   live checks in CI.
+> - **Organization writes (2026-12-01):** new items can be saved to an organization's
+>   collections (`POST /ciphers/create`), personal items moved in (`PUT /ciphers/{id}/share`),
+>   and an organization item's collections changed (`collections_v2`, falling back to the
+>   original route). A moved item keeps its own key, rewrapped with the organization key, as
+>   the official clients do; an older item without one gets a new key and every EncString on it
+>   is re-encrypted (`rehomeCipher` in `src/vault/encrypt.ts`). Round trips with
+>   `CiphersClient` and the organization key in `tests/encrypt.test.ts`;
+>   `org-write-check.mjs` passed 8 of 8 on Vaultwarden 1.37.5, including moving the seeded
+>   keyless login with its attachment.
 > - **Cards and identities (2026-11-26):** created and edited in the popup (the + menu offers
 >   login, note, card, identity). Round trips with Bitwarden's `CiphersClient` in
 >   `tests/encrypt.test.ts`, both directions, keeping unknown card fields. Master password

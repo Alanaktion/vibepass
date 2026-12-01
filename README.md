@@ -55,6 +55,11 @@ autofill, and a calm item view. Nothing to migrate.
   "Move to trash" are under the fields. In the editor, Ctrl+S (⌘S) saves and Escape cancels.
   If the item changed on another device since you opened it, Vibepass asks before saving over
   it. Folders and the trash (restore, or delete for good) are in Settings.
+- **Organizations:** if you belong to one, the editor's "Saved in" picker saves a new item to an
+  organization instead of your own vault, in the collections you tick (only collections you can
+  add items to are offered). Picking an organization for one of your own items moves it there,
+  after a confirmation; like Bitwarden, items can't move back out. An organization item's
+  collections can be changed from the same place.
 - **Generator:** the key button opens the password and passphrase generator. It remembers your
   options, and every password it makes is kept in an encrypted history, so a password used on a
   site but never saved isn't lost.
@@ -270,6 +275,7 @@ npm run build:chrome
 node scripts/dev/live-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/inline-menu-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/write-check.mjs http://127.0.0.1:8000 live@example.test
+node scripts/dev/org-write-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/passkey-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/form-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/frame-fill-check.mjs http://127.0.0.1:8000 live@example.test
@@ -281,6 +287,8 @@ local checkout pages through the inline menu and the popup. `frame-fill-check.mj
 with card fields and logins in frames from other origins, served over local https (it needs
 `openssl`). `write-check.mjs` writes to the vault (create, edit, conflicts, folders, trash, the save banner)
 and reads every write back with Bitwarden's own cipher code from a separate login.
+`org-write-check.mjs` creates an item in the seeded organization, changes its collections, and
+moves the seeded personal login (with its attachment) into the organization.
 `passkey-check.mjs` makes and uses passkeys on a local test site (localhost:8091) that verifies
 them like a real one, and also writes. Run all three only against a throwaway test server.
 

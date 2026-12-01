@@ -16,6 +16,7 @@ export default defineConfig(
       'scripts/dev/live-check.mjs',
       'scripts/dev/inline-menu-check.mjs',
       'scripts/dev/write-check.mjs',
+      'scripts/dev/org-write-check.mjs',
       'scripts/dev/passkey-check.mjs',
       'scripts/dev/form-fill-check.mjs',
       'scripts/dev/frame-fill-check.mjs',
