@@ -203,8 +203,11 @@ try {
   await popup.getByRole('button', { name: 'Log in' }).click();
   await popup.getByLabel('Search vault', { exact: true }).waitFor();
   await popup.getByRole('button', { name: 'Settings' }).click();
+  await popup.getByRole('button', { name: 'Vault', exact: true }).click();
   await popup.getByLabel('Let Vibepass edit my vault (new)', { exact: true }).click();
   await popup.getByRole('button', { name: 'Turn on editing' }).click();
+  // Escape leaves the Vault page, then settings.
+  await popup.keyboard.press('Escape');
   await popup.keyboard.press('Escape');
   await popup.getByLabel('Search vault', { exact: true }).waitFor();
 

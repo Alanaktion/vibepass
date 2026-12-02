@@ -140,11 +140,20 @@ export interface InlineMenuItem {
 }
 
 /** What the inline menu on a page's login fields should show. */
+/** Which kinds of form the inline menu offers suggestions on. Left out, all of them. */
+export interface InlineMenuOffer {
+  /** Logins on login forms, and generated passwords on sign-up forms. */
+  logins: boolean;
+  cards: boolean;
+  identities: boolean;
+}
+
 export type InlineMenuState =
   | { state: 'off' }
-  | { state: 'locked' }
+  | { state: 'locked'; offer?: InlineMenuOffer }
   | {
       state: 'unlocked';
+      offer?: InlineMenuOffer;
       items: InlineMenuItem[];
       /** Offer a generated password on new-password fields. */
       canGenerate?: boolean;
@@ -538,6 +547,11 @@ export type ContentRequest =
       username: string | null;
       password: string | null;
       totp: string | null;
+      /**
+       * Autofill on page load: fill only if every login field is still empty, and leave focus
+       * where it was.
+       */
+      onlyEmpty?: boolean;
     };
 
 export interface PageInfo {

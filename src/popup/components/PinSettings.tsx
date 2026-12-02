@@ -3,6 +3,7 @@ import type { PinOptions } from '../../shared/messages';
 import { sendMessage } from '../../shared/messaging';
 import { usePopup } from '../context';
 import { errorMessage } from '../lib';
+import { Toggle } from './SettingsControls';
 
 /** Matches the worker's MIN_PIN_LENGTH; the worker checks again. */
 const MIN_LENGTH = 4;
@@ -55,7 +56,8 @@ export function PinSettings() {
 
   if (editing) {
     return (
-      <form class="stack pin-setup" onSubmit={(e) => void savePin(e)}>
+      <form class="setting pin-setup" onSubmit={(e) => void savePin(e)}>
+        <span class="setting-label">{pin.set ? 'Change your PIN' : 'Set up a PIN'}</span>
         <label>
           {pin.set ? 'New PIN' : 'PIN'}
           <input
@@ -102,7 +104,7 @@ export function PinSettings() {
           />
           Accept my PIN for items that ask for the master password
         </label>
-        <p class="muted small">
+        <p class="setting-desc">
           Use at least {MIN_LENGTH} characters. After 5 wrong PINs, Vibepass asks for your master
           password.
         </p>
@@ -114,6 +116,7 @@ export function PinSettings() {
         <div class="row end">
           <button
             type="button"
+            class="secondary"
             onClick={() => {
               setEditing(false);
             }}
@@ -130,58 +133,61 @@ export function PinSettings() {
 
   if (!pin.set) {
     return (
-      <div class="stack">
-        <div class="row">
-          <button type="button" class="ghost" onClick={startEditing}>
-            Unlock with a PIN…
+      <div class="setting">
+        <div class="setting-main">
+          <span class="setting-label">Unlock with a PIN</span>
+          <button type="button" class="secondary small-button" onClick={startEditing}>
+            Set up PIN…
           </button>
         </div>
+        <p class="setting-desc">A shorter code for unlocking on this browser.</p>
       </div>
     );
   }
 
   return (
-    <div class="stack">
-      <p class="muted small">
-        PIN unlock is on.
-        {!pin.unlock && ' It works again after the next unlock with your master password.'}
-      </p>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={!pin.afterRestart}
-          onChange={(e) => {
-            change({ afterRestart: !e.currentTarget.checked });
-          }}
-        />
-        Ask for my master password after the browser restarts
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={pin.repromptSetting}
-          onChange={(e) => {
-            change({ reprompt: e.currentTarget.checked });
-          }}
-        />
-        Accept my PIN for items that ask for the master password
-      </label>
-      <div class="row">
-        <button type="button" class="ghost" onClick={startEditing}>
-          Change PIN…
-        </button>
-        <button
-          type="button"
-          class="ghost"
-          onClick={() => {
-            sendMessage('pin:remove').then(ctx.onStatus, (err: unknown) => {
-              ctx.toast(errorMessage(err, 'Could not turn off the PIN'));
-            });
-          }}
-        >
-          Turn off PIN
-        </button>
+    <>
+      <div class="setting">
+        <div class="setting-main">
+          <span class="setting-label">Unlock with a PIN</span>
+          <span class="status-pill">On</span>
+        </div>
+        {!pin.unlock && (
+          <p class="setting-desc">
+            It works again after the next unlock with your master password.
+          </p>
+        )}
+        <div class="row setting-actions">
+          <button type="button" class="secondary small-button" onClick={startEditing}>
+            Change PIN…
+          </button>
+          <button
+            type="button"
+            class="secondary small-button danger"
+            onClick={() => {
+              sendMessage('pin:remove').then(ctx.onStatus, (err: unknown) => {
+                ctx.toast(errorMessage(err, 'Could not turn off the PIN'));
+              });
+            }}
+          >
+            Turn off PIN
+          </button>
+        </div>
       </div>
-    </div>
+      <Toggle
+        label="Ask for my master password after the browser restarts"
+        checked={!pin.afterRestart}
+        onChange={(on) => {
+          change({ afterRestart: !on });
+        }}
+      />
+      <Toggle
+        label="Accept my PIN for items that ask for the master password"
+        checked={pin.repromptSetting}
+        onChange={(on) => {
+          change({ reprompt: on });
+        }}
+      />
+    </>
   );
 }

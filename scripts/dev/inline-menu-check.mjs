@@ -3,7 +3,8 @@
  * Inline menu check: drives the built Chrome extension (dist/chrome) in Chromium against a local
  * Vaultwarden seeded by seed-vault.mjs, with real (trusted) mouse and keyboard input on local
  * pages: a single-page login, a multi-step login (username, then password), a split login in a
- * scrolled and transformed layout, and a field with no autocomplete hint.
+ * scrolled and transformed layout, a field with no autocomplete hint, the suggestion-kind
+ * setting, and fill on page load.
  *
  *   node scripts/dev/inline-menu-check.mjs <serverUrl> <email>
  *
@@ -221,6 +222,27 @@ try {
   await site.click('#p');
   await site.waitForTimeout(400);
   check('setting turns the menu off', (await site.locator('vibepass-menu').count()) === 0);
+
+  // Passwords unchecked under "Show suggestions for": no menu on a login form.
+  await send('settings:set', { inlineMenu: true, inlineMenuLogins: false });
+  await site.reload();
+  await site.click('#p');
+  await site.waitForTimeout(400);
+  check('unchecking passwords hides logins', (await site.locator('vibepass-menu').count()) === 0);
+
+  // Fill on page load: fills the login without a click, and leaves focus alone.
+  await send('settings:set', { inlineMenuLogins: true, autofillOnPageLoad: true });
+  await site.goto('http://127.0.0.1:8090/login');
+  await site.waitForFunction(() => /** @type {any} */ (window).seen.p, undefined, {
+    timeout: 5000,
+  });
+  const loaded = await seen(site);
+  const focused = await site.evaluate(() => document.activeElement?.id ?? '');
+  check(
+    'fill on page load fills the login and keeps focus',
+    loaded.u === 'alice@example.test' && loaded.p === 'correct-horse-42' && focused === '',
+  );
+  await send('settings:set', { autofillOnPageLoad: false });
 } catch {
   check('run', false);
 } finally {

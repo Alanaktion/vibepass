@@ -202,6 +202,7 @@ const send = (/** @type {string} */ type, /** @type {unknown} */ payload) =>
 
 try {
   await popup.getByLabel('Server URL', { exact: true }).fill(serverUrl);
+  await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Email', { exact: true }).fill(email);
   await popup.getByLabel('Master password', { exact: true }).fill(password);
   await popup.getByRole('button', { name: 'Log in' }).click();
@@ -211,10 +212,13 @@ try {
   const off = await send('folder:create', { name: 'Nope' });
   check('writes refused while editing is off', off.code === 'writes-off');
   await popup.getByRole('button', { name: 'Settings' }).click();
+  await popup.getByRole('button', { name: 'Vault', exact: true }).click();
   await popup.getByLabel('Let Vibepass edit my vault (new)', { exact: true }).click();
   await popup.getByRole('button', { name: 'Turn on editing' }).click();
   await popup.waitForFunction(() => true);
   check('editing turned on in settings', (await send('settings:get')).data.allowEdits === true);
+  // Escape leaves the Vault page, then settings.
+  await popup.keyboard.press('Escape');
   await popup.keyboard.press('Escape');
 
   // New login through the popup, with a generated password.

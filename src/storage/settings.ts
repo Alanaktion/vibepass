@@ -12,10 +12,19 @@ export interface Settings {
   useServerIcons: boolean;
   /** After filling a login that has a one-time password, copy the code. */
   autoCopyTotp: boolean;
-  /** Show a menu of matching logins under login fields on web pages. */
+  /** Show autofill suggestions (the inline menu) under form fields on web pages. */
   inlineMenu: boolean;
-  /** In the inline menu, also offer cards on payment forms and identities on address forms. */
+  /** In the inline menu: matching logins and suggested passwords on login and sign-up forms. */
+  inlineMenuLogins: boolean;
+  /** In the inline menu: cards on payment forms. */
   inlineMenuCards: boolean;
+  /** In the inline menu: identities on address forms. */
+  inlineMenuIdentities: boolean;
+  /**
+   * Fill the best matching login when a page with a login form loads, without a click (Bitwarden's
+   * "autofill on page load"). Off by default: a compromised page could read what is filled.
+   */
+  autofillOnPageLoad: boolean;
   /**
    * Let Vibepass change the vault: create, edit, organize, and delete items. Off by default
    * while write support is new (Phase 2 gate).
@@ -38,7 +47,10 @@ export const DEFAULT_SETTINGS: Settings = {
   useServerIcons: false,
   autoCopyTotp: true,
   inlineMenu: true,
+  inlineMenuLogins: true,
   inlineMenuCards: true,
+  inlineMenuIdentities: true,
+  autofillOnPageLoad: false,
   allowEdits: false,
   offerToSave: true,
   passkeys: true,
@@ -66,9 +78,20 @@ export function sanitizeSettings(input: unknown): Partial<Settings> {
   return out;
 }
 
+/**
+ * Settings saved by older versions: `inlineMenuCards` once covered identities too, so someone
+ * who turned it off keeps identities off as well.
+ */
+function migrate(saved: Partial<Settings>): Partial<Settings> {
+  if (saved.inlineMenuCards === false && saved.inlineMenuIdentities === undefined) {
+    return { ...saved, inlineMenuIdentities: false };
+  }
+  return saved;
+}
+
 export async function loadSettings(): Promise<Settings> {
   const stored = (await browser.storage.local.get(KEY))[KEY];
-  return { ...DEFAULT_SETTINGS, ...sanitizeSettings(stored) };
+  return { ...DEFAULT_SETTINGS, ...migrate(sanitizeSettings(stored)) };
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {

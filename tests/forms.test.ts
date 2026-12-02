@@ -303,6 +303,28 @@ describe('inline menu on card and address forms', () => {
     expect(content.menuRows({ ...unlocked, cards: [] }, byId('num'))).toEqual([]);
   });
 
+  it('shows only the kinds chosen in settings, locked or not', async () => {
+    const content = await import('../src/content/index');
+    page(`
+      <form><input id="first" autocomplete="given-name"><input id="street" autocomplete="address-line1"></form>
+      <form><input id="num" autocomplete="cc-number"></form>
+      <form><input id="user" autocomplete="username"><input id="pw" type="password"></form>`);
+    const passwordsOnly = { logins: true, cards: false, identities: false };
+    const unlockedPw = { ...unlocked, offer: passwordsOnly };
+    expect(content.menuRows(unlockedPw, byId('num'))).toEqual([]);
+    expect(content.menuRows(unlockedPw, byId('first'))).toEqual([]);
+    expect(content.menuRows(unlockedPw, byId('pw'))).toEqual([{ kind: 'item', item: LOGIN_ROW }]);
+    const locked = { state: 'locked' as const, offer: passwordsOnly };
+    expect(content.menuRows(locked, byId('num'))).toEqual([]);
+    expect(content.menuRows(locked, byId('pw'))).toEqual([{ kind: 'unlock' }]);
+    const cardsOnly = { logins: false, cards: true, identities: false };
+    expect(content.menuRows({ ...unlocked, offer: cardsOnly }, byId('pw'))).toEqual([]);
+    expect(content.menuRows({ state: 'locked', offer: cardsOnly }, byId('pw'))).toEqual([]);
+    expect(content.menuRows({ ...unlocked, offer: cardsOnly }, byId('num'))).toEqual([
+      { kind: 'item', item: CARD_ROW },
+    ]);
+  });
+
   it('keeps logins on sign-in and sign-up forms', async () => {
     const content = await import('../src/content/index');
     page(`

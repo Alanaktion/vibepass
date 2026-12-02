@@ -131,4 +131,32 @@ describe('content script', () => {
     expect((document.querySelector('[name=user]') as HTMLInputElement).value).toBe('alice');
     expect((document.querySelector('[name=pw]') as HTMLInputElement).value).toBe('hunter2');
   });
+
+  it('fills on page load only into empty fields, and leaves focus alone', async () => {
+    page('<input id="search"><form><input name="user"><input type="password" name="pw"></form>');
+    vi.mocked(browser.runtime.sendMessage).mockResolvedValue({ ok: true, data: undefined });
+    const { fillPage } = await import('../src/content/index');
+    const search = document.getElementById('search') as HTMLInputElement;
+    search.focus();
+    const request = {
+      source: 'vibepass' as const,
+      type: 'content:fill' as const,
+      origin: location.origin,
+      username: 'alice',
+      password: 'hunter2',
+      totp: null,
+      onlyEmpty: true,
+    };
+    expect(fillPage(request).filled).toEqual(['username', 'password']);
+    expect(document.activeElement).toBe(search);
+
+    // The user already started typing: nothing is filled, and nothing is thrown.
+    const user = document.querySelector('[name=user]') as HTMLInputElement;
+    const pw = document.querySelector('[name=pw]') as HTMLInputElement;
+    user.value = 'bob';
+    pw.value = '';
+    expect(fillPage(request).filled).toEqual([]);
+    expect(user.value).toBe('bob');
+    expect(pw.value).toBe('');
+  });
 });

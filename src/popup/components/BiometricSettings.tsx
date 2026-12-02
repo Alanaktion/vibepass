@@ -3,6 +3,7 @@ import { sendMessage } from '../../shared/messaging';
 import { useBiometricSupport } from '../biometric';
 import { usePopup } from '../context';
 import { errorMessage } from '../lib';
+import { Toggle } from './SettingsControls';
 
 /** Turn Touch ID or Windows Hello unlock on or off, where the browser and device can do it. */
 export function BiometricSettings() {
@@ -25,20 +26,12 @@ export function BiometricSettings() {
   }
 
   return (
-    <>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={ctx.status.biometric}
-          disabled={busy || (!support.available && !ctx.status.biometric)}
-          onChange={(e) => void toggle(e.currentTarget.checked)}
-        />
-        Unlock with {support.label || 'biometrics'}
-      </label>
-      <p class="muted small">
-        Uses a passkey on this device. Your master password still works, and is needed if you remove
-        the passkey.
-      </p>
-    </>
+    <Toggle
+      label={`Unlock with ${support.label || 'biometrics'}`}
+      description="Uses a passkey on this device. If that passkey is deleted, unlock with your master password and turn this on again."
+      checked={ctx.status.biometric}
+      disabled={busy || (!support.available && !ctx.status.biometric)}
+      onChange={(on) => void toggle(on)}
+    />
   );
 }

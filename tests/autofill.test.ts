@@ -144,6 +144,7 @@ describe('autofill', () => {
           recent: false,
         },
       ],
+      offer: { logins: true, cards: true, identities: true },
       canGenerate: true,
       offerToSave: false,
       cards: [],
@@ -164,7 +165,96 @@ describe('autofill', () => {
     await expect(off.autofill.fillFromMenu(7, loginId)).rejects.toThrow(/turned off/);
     const { autofill, service } = await setup('https://www.example.com/');
     await service.lock();
-    expect(await autofill.menu(7, 'https://www.example.com/')).toEqual({ state: 'locked' });
+    expect(await autofill.menu(7, 'https://www.example.com/')).toEqual({
+      state: 'locked',
+      offer: { logins: true, cards: true, identities: true },
+    });
+    // Every kind unchecked is the same as off.
+    const none = await setup('https://www.example.com/', undefined, {
+      ...DEFAULT_SETTINGS,
+      inlineMenuLogins: false,
+      inlineMenuCards: false,
+      inlineMenuIdentities: false,
+    });
+    expect(await none.autofill.menu(7, 'https://www.example.com/')).toEqual({ state: 'off' });
+  });
+
+  it('offers only the kinds of item chosen in settings', async () => {
+    const { autofill, sent } = await setup('https://www.example.com/', undefined, {
+      ...DEFAULT_SETTINGS,
+      inlineMenuLogins: false,
+    });
+    const state = await autofill.menu(7, 'https://www.example.com/login');
+    expect(state).toMatchObject({
+      state: 'unlocked',
+      offer: { logins: false, cards: true, identities: true },
+      items: [],
+      canGenerate: false,
+      cards: [],
+    });
+    await expect(autofill.fillFromMenu(7, loginId)).rejects.toThrow(/Logins are turned off/);
+    expect(sent.some((m) => m.type === 'content:fill')).toBe(false);
+  });
+
+  describe('fill on page load', () => {
+    const onLoad = { ...DEFAULT_SETTINGS, autofillOnPageLoad: true };
+
+    it('does nothing while the setting is off (the default)', async () => {
+      const { autofill, sent } = await setup('https://www.example.com/');
+      expect(await autofill.pageLoaded(7, 'https://www.example.com/login')).toEqual([]);
+      expect(sent).toEqual([]);
+    });
+
+    it('fills the best login into empty fields of the top page', async () => {
+      const { autofill, sent, tabs, copy } = await setup('https://www.example.com/', undefined, {
+        ...onLoad,
+        autoCopyTotp: true,
+      });
+      expect(await autofill.pageLoaded(7, 'https://www.example.com/login')).toEqual([
+        'username',
+        'password',
+      ]);
+      expect(sent).toEqual([
+        expect.objectContaining({
+          type: 'content:fill',
+          origin: 'https://www.example.com',
+          username: loginItem.username,
+          password: loginItem.password,
+          totp: null,
+          onlyEmpty: true,
+        }),
+      ]);
+      expect(tabs.send).toHaveBeenCalledWith(7, expect.anything(), 0);
+      expect(copy).not.toHaveBeenCalled();
+      // The next step of the login offers the same item first.
+      const next = await autofill.menu(7, 'https://www.example.com/password');
+      expect(next.state === 'unlocked' && next.items[0]?.recent).toBe(true);
+    });
+
+    it('skips insecure pages, other sites, re-prompt items, and a locked vault', async () => {
+      const http = await setup('http://www.example.com/', undefined, onLoad);
+      expect(await http.autofill.pageLoaded(7, 'http://www.example.com/login')).toEqual([]);
+      const other = await setup('https://evil.test/', undefined, onLoad);
+      expect(await other.autofill.pageLoaded(7, 'https://evil.test/login')).toEqual([]);
+      const locked = await setup('https://www.example.com/', undefined, onLoad);
+      await locked.service.lock();
+      expect(await locked.autofill.pageLoaded(7, 'https://www.example.com/login')).toEqual([]);
+      for (const run of [http, other, locked]) expect(run.sent).toEqual([]);
+
+      const guarded = await setup('https://guarded.test/', undefined, onLoad);
+      const draft = newDraft(CipherType.Login);
+      draft.name = 'Guarded';
+      draft.reprompt = true;
+      draft.login = {
+        username: 'guarded',
+        password: 'secret',
+        totp: '',
+        uris: [{ uri: 'https://guarded.test/', match: null }],
+      };
+      await guarded.service.saveItem({ id: null, draft });
+      expect(await guarded.autofill.pageLoaded(7, 'https://guarded.test/login')).toEqual([]);
+      expect(guarded.sent).toEqual([]);
+    });
   });
 
   it('fills from the menu with the usual checks, and marks it for the next step', async () => {
@@ -353,8 +443,13 @@ describe('autofill', () => {
         ...DEFAULT_SETTINGS,
         inlineMenuCards: false,
       });
-      await addCardAndIdentity(off.service);
-      expect(await off.autofill.menu(7, 'https://shop.test/')).not.toHaveProperty('cards');
+      const ids = await addCardAndIdentity(off.service);
+      const cardsOff = await off.autofill.menu(7, 'https://shop.test/');
+      expect(cardsOff).not.toHaveProperty('cards');
+      expect(cardsOff).toMatchObject({ identities: [{ id: ids.identityId }] });
+      await expect(off.autofill.fillFromMenu(7, ids.cardId)).rejects.toThrow(
+        /Cards are turned off/,
+      );
     });
 
     it('sends re-prompt cards to the popup from the inline menu', async () => {

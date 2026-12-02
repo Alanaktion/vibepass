@@ -11,6 +11,7 @@ import {
   isContentRequest,
   type CardFieldKey,
   type ContentRequest,
+  type InlineMenuOffer,
   type InlineMenuState,
   type PageInfo,
 } from '../shared/messages';
@@ -104,6 +105,13 @@ export function fillPage(request: Extract<ContentRequest, { type: 'content:fill'
   if (location.origin !== request.origin) throw new Error('The page changed before filling');
   const fields = detectLoginFields();
   const filled: string[] = [];
+  if (request.onlyEmpty) {
+    // On page load: the user may already be typing, or the page filled in its own values.
+    if ([fields.username, fields.password].some((field) => field && field.value !== '')) {
+      return { filled };
+    }
+  }
+  const before = deepActiveElement();
   // Filling moves focus between fields; that must not pop the inline menu back open.
   filling = true;
   try {
@@ -119,10 +127,17 @@ export function fillPage(request: Extract<ContentRequest, { type: 'content:fill'
       fillInput(fields.totp, request.totp);
       filled.push('totp');
     }
+    if (request.onlyEmpty) {
+      // Nobody asked for this fill, so don't move the page's focus.
+      const now = deepActiveElement();
+      if (before instanceof HTMLElement && before !== document.body) before.focus();
+      else if (now instanceof HTMLElement) now.blur();
+    }
   } finally {
     filling = false;
   }
   menu.close();
+  if (request.onlyEmpty) return { filled };
   if (filled.length === 0) throw new Error('No login fields found on this page');
   // Leave focus where the user would continue: the field after the last one we filled.
   return { filled };
@@ -188,16 +203,21 @@ function formRows(
   return items.map((item) => ({ kind: 'item', item }));
 }
 
+const ALL_KINDS: InlineMenuOffer = { logins: true, cards: true, identities: true };
+
 /** The rows to show for a field, or none. */
 export function menuRows(state: InlineMenuState | null, input: HTMLInputElement): MenuRow[] {
   if (!state || state.state === 'off') return [];
+  const offer = state.offer ?? ALL_KINDS;
   const formKind = formFieldKind(input);
-  if (formKind === 'card') return formRows(state, input, formKind);
+  if (formKind === 'card') return offer.cards ? formRows(state, input, formKind) : [];
   const kind = loginFieldKind(input);
   if (formKind === 'identity' && (kind === null || kind === 'username')) {
-    return formRows(state, input, formKind);
+    if (offer.identities) return formRows(state, input, formKind);
+    // An address form's email box isn't a login field: show nothing rather than logins.
+    if (kind === null) return [];
   }
-  if (!kind) return [];
+  if (!kind || !offer.logins) return [];
   if (kind === 'new-password') {
     // Sign up or change password: offer a new password, never an existing login.
     return state.state === 'unlocked' && state.canGenerate ? [{ kind: 'generate' }] : [];

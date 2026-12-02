@@ -1,287 +1,262 @@
-import { ArrowLeft, Lock, LogOut } from 'lucide-preact';
-import { useEffect, useState } from 'preact/hooks';
-import { sendMessage } from '../../shared/messaging';
-import { CLIPBOARD_CLEAR_CHOICES, LOCK_AFTER_CHOICES, type Settings } from '../../storage/settings';
-import { usePopup } from '../context';
 import {
-  builtInPasswordState,
-  setBuiltInPasswordsOff,
-  type BuiltInState,
-} from '../browserPasswords';
+  ArrowLeft,
+  Keyboard,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  TextCursorInput,
+  Vault,
+} from 'lucide-preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import browser from '../../shared/browser';
+import { sendMessage } from '../../shared/messaging';
+import type { Settings } from '../../storage/settings';
+import { usePopup } from '../context';
 import { errorMessage } from '../lib';
 import { IconButton } from './IconButton';
-import { PinSettings } from './PinSettings';
-import { BiometricSettings } from './BiometricSettings';
+import { AutofillSettings } from './AutofillSettings';
+import { SecuritySettings, lockSummary } from './SecuritySettings';
+import { VaultSettings } from './VaultSettings';
+import { ShortcutSettings, useShortcuts } from './ShortcutSettings';
+import { NavRow, SettingsGroup } from './SettingsControls';
+
+export type SettingsPage = 'autofill' | 'security' | 'vault' | 'shortcuts';
+
+const TITLES: Record<SettingsPage, string> = {
+  autofill: 'Autofill',
+  security: 'Lock and unlock',
+  vault: 'Vault',
+  shortcuts: 'Keyboard shortcuts',
+};
 
 interface Props {
+  /** The settings page to show; null for the list of pages. */
+  page: SettingsPage | null;
+  onPage: (page: SettingsPage | null) => void;
   onBack: () => void;
   onSettings: (settings: Settings) => void;
   onOpen: (view: 'folders' | 'trash') => void;
 }
 
-const minutes = (m: number) =>
-  m === 0 ? 'Never' : m < 60 ? `${String(m)} min` : `${String(m / 60)} h`;
-const seconds = (s: number) =>
-  s === 0 ? 'Never' : s < 60 ? `${String(s)} s` : `${String(s / 60)} min`;
+/** Saves a settings change in the worker and hands back the saved settings. */
+export type SaveSettings = (patch: Partial<Settings>) => void;
 
-export function SettingsView({ onBack, onSettings, onOpen }: Props) {
+export function SettingsView({ page, onPage, onBack, onSettings, onOpen }: Props) {
   const ctx = usePopup();
   const settings = ctx.settings;
-  const [builtIn, setBuiltIn] = useState<BuiltInState | null>(null);
+  // The page we just came back from, so focus lands on its row again.
+  const cameFromRef = useRef<SettingsPage | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
+  // The page as of the last key press, so two quick Escapes leave the page and then settings.
+  const pageRef = useRef(page);
   useEffect(() => {
-    void builtInPasswordState().then(setBuiltIn);
-  }, []);
+    pageRef.current = page;
+  }, [page]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.dialog')) {
-        e.preventDefault();
-        onBack();
-      }
+      if (e.key !== 'Escape' || document.querySelector('.dialog')) return;
+      e.preventDefault();
+      const current = pageRef.current;
+      if (current) {
+        cameFromRef.current = current;
+        pageRef.current = null;
+        onPage(null);
+      } else onBack();
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
     };
-  }, [onBack]);
+  }, [onPage, onBack]);
 
-  function save(patch: Partial<Settings>) {
+  // Keyboard users land on the back button of a page, and on a page's row when coming back.
+  useEffect(() => {
+    const from = cameFromRef.current;
+    cameFromRef.current = null;
+    const target =
+      !page && from
+        ? listRef.current?.querySelector<HTMLElement>(`[data-page="${from}"]`)
+        : document.querySelector<HTMLElement>('.settings > header button');
+    target?.focus();
+  }, [page]);
+
+  const save: SaveSettings = (patch) => {
     sendMessage('settings:set', patch).then(onSettings, (e: unknown) => {
       ctx.toast(errorMessage(e, 'Could not save'));
     });
-  }
+  };
+
+  const back = () => {
+    if (page) {
+      cameFromRef.current = page;
+      onPage(null);
+    } else onBack();
+  };
 
   return (
     <main class="screen settings">
       <header class="row item-header">
-        <IconButton icon={ArrowLeft} label="Back" onClick={onBack} autoFocus />
-        <h1 class="grow title">Settings</h1>
+        <IconButton icon={ArrowLeft} label={page ? 'Back to settings' : 'Back'} onClick={back} />
+        <h1 class="grow title">{page ? TITLES[page] : 'Settings'}</h1>
       </header>
-      {settings && (
-        <div class="stack">
-          <label>
-            Lock after inactivity
-            <select
-              value={String(settings.lockAfterMinutes)}
-              onChange={(e) => {
-                save({ lockAfterMinutes: Number(e.currentTarget.value) });
-              }}
-            >
-              {LOCK_AFTER_CHOICES.map((m) => (
-                <option key={m} value={String(m)}>
-                  {minutes(m)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.lockOnSystemLock}
-              onChange={(e) => {
-                save({ lockOnSystemLock: e.currentTarget.checked });
-              }}
-            />
-            Lock when my computer locks or sleeps
-          </label>
-          <BiometricSettings />
-          <PinSettings />
-          <label>
-            Clear copied passwords after
-            <select
-              value={String(settings.clipboardClearSeconds)}
-              onChange={(e) => {
-                save({ clipboardClearSeconds: Number(e.currentTarget.value) });
-              }}
-            >
-              {CLIPBOARD_CLEAR_CHOICES.map((s) => (
-                <option key={s} value={String(s)}>
-                  {seconds(s)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.autoCopyTotp}
-              onChange={(e) => {
-                save({ autoCopyTotp: e.currentTarget.checked });
-              }}
-            />
-            Copy the one-time password after filling a login
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.inlineMenu}
-              onChange={(e) => {
-                save({ inlineMenu: e.currentTarget.checked });
-              }}
-            />
-            Show matching logins under login fields on web pages
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.inlineMenuCards}
-              disabled={!settings.inlineMenu}
-              onChange={(e) => {
-                save({ inlineMenuCards: e.currentTarget.checked });
-              }}
-            />
-            Also offer cards on payment forms and identities on address forms
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={builtIn === 'off-by-us' || builtIn === 'off'}
-              disabled={builtIn === 'locked' || builtIn === 'other-extension' || builtIn === 'off'}
-              onChange={(e) => {
-                setBuiltInPasswordsOff(e.currentTarget.checked).then(setBuiltIn, (err: unknown) => {
-                  ctx.toast(errorMessage(err, 'Could not change the browser setting'));
-                });
-              }}
-            />
-            Turn off the browser’s built-in password manager
-          </label>
-          {builtIn === 'other-extension' && (
-            <p class="muted small">Another extension controls this setting.</p>
-          )}
-          {builtIn === 'locked' && (
-            <p class="muted small">Your administrator controls this setting.</p>
-          )}
-          {builtIn === 'off' && <p class="muted small">Already off in your browser settings.</p>}
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.allowEdits}
-              onChange={(e) => {
-                const on = e.currentTarget.checked;
-                if (!on) {
-                  save({ allowEdits: false });
-                  return;
-                }
-                void ctx
-                  .confirm(
-                    'Editing is new in Vibepass. It is tested against Bitwarden’s own code, but keep a backup of your vault (export it from the web vault) until you trust it.',
-                    'Turn on editing',
-                  )
-                  .then((ok) => {
-                    if (ok) save({ allowEdits: true });
-                  });
-              }}
-            />
-            Let Vibepass edit my vault (new)
-          </label>
-          <p class="muted small">
-            Add and edit items, save logins from web pages, and organize folders and the trash.
-          </p>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.offerToSave}
-              disabled={!settings.allowEdits}
-              onChange={(e) => {
-                save({ offerToSave: e.currentTarget.checked });
-              }}
-            />
-            Offer to save new logins and changed passwords
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.passkeys}
-              onChange={(e) => {
-                save({ passkeys: e.currentTarget.checked });
-              }}
-            />
-            Use passkeys saved in Vibepass
-          </label>
-          <p class="muted small">
-            Sign in with passkeys from your vault
-            {settings.allowEdits ? ', and save new ones to it' : ''}. Choose “Use another device” to
-            use your browser or a security key instead.
-          </p>
-          {settings.passkeys && (
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={settings.skipPasskeyVerification}
-                onChange={(e) => {
-                  save({ skipPasskeyVerification: e.currentTarget.checked });
+      {settings &&
+        (page === 'autofill' ? (
+          <AutofillSettings settings={settings} save={save} />
+        ) : page === 'security' ? (
+          <SecuritySettings settings={settings} save={save} />
+        ) : page === 'vault' ? (
+          <VaultSettings settings={settings} save={save} onOpen={onOpen} />
+        ) : page === 'shortcuts' ? (
+          <ShortcutSettings />
+        ) : (
+          <div ref={listRef}>
+            <AccountCard />
+            <SettingsGroup>
+              <NavRow
+                icon={TextCursorInput}
+                label="Autofill"
+                page="autofill"
+                summary={autofillSummary(settings)}
+                onClick={() => {
+                  onPage('autofill');
                 }}
               />
-              Always skip passkey identity verification (sites requiring verification may decline)
-            </label>
-          )}
-          {settings.allowEdits && (
-            <div class="row">
-              <button
-                type="button"
-                class="ghost"
+              <NavRow
+                icon={ShieldCheck}
+                label="Lock and unlock"
+                page="security"
+                summary={lockSummary(settings, ctx.status)}
                 onClick={() => {
-                  onOpen('folders');
+                  onPage('security');
                 }}
-              >
-                Folders
-              </button>
-              <button
-                type="button"
-                class="ghost"
+              />
+              <NavRow
+                icon={Vault}
+                label="Vault"
+                page="vault"
+                summary={
+                  settings.allowEdits ? 'Editing on · Folders · Trash' : 'Editing off · Icons'
+                }
                 onClick={() => {
-                  onOpen('trash');
+                  onPage('vault');
                 }}
-              >
-                Trash
-              </button>
-            </div>
-          )}
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings.useServerIcons}
-              onChange={(e) => {
-                save({ useServerIcons: e.currentTarget.checked });
-              }}
-            />
-            Show website icons (loaded from your server)
-          </label>
-        </div>
-      )}
-      <section class="account stack">
-        <p class="muted">
-          {ctx.status.email} on {ctx.status.serverUrl}
-          {ctx.status.lastSync && (
-            <>
-              <br />
-              Last synced {new Date(ctx.status.lastSync).toLocaleString()}
-              {ctx.status.liveSync && ' · Live updates on'}
-            </>
-          )}
-        </p>
-        <div class="row">
-          <IconButton
-            icon={Lock}
-            label="Lock now"
-            onClick={() => {
-              void sendMessage('vault:lock').then(ctx.onStatus);
-            }}
-          />
-          <IconButton
-            icon={LogOut}
-            label="Log out"
-            onClick={() => {
-              void sendMessage('vault:logout').then(ctx.onStatus);
-            }}
-          />
-        </div>
-        <p class="muted small">
-          Shortcuts: open Vibepass with Ctrl+Shift+Space, fill the best match with Ctrl+Shift+L (⌘
-          on macOS). Change them in your browser’s extension shortcut settings.
-        </p>
-      </section>
+              />
+              <ShortcutsRow
+                onClick={() => {
+                  onPage('shortcuts');
+                }}
+              />
+            </SettingsGroup>
+            <p class="version muted">Vibepass {browser.runtime.getManifest().version}</p>
+          </div>
+        ))}
     </main>
   );
+}
+
+function ShortcutsRow({ onClick }: { onClick: () => void }) {
+  const shortcuts = useShortcuts();
+  const set = shortcuts?.filter((s) => s.shortcut).length;
+  return (
+    <NavRow
+      icon={Keyboard}
+      label="Keyboard shortcuts"
+      page="shortcuts"
+      summary={
+        shortcuts === null
+          ? 'Open Vibepass and fill from the keyboard'
+          : `${String(set)} of ${String(shortcuts.length)} set · Keys inside Vibepass`
+      }
+      onClick={onClick}
+    />
+  );
+}
+
+function autofillSummary(settings: Settings): string {
+  const kinds = [
+    settings.inlineMenuLogins && 'passwords',
+    settings.inlineMenuCards && 'cards',
+    settings.inlineMenuIdentities && 'identities',
+  ].filter((k): k is string => Boolean(k));
+  const menu =
+    settings.inlineMenu && kinds.length > 0
+      ? kinds.join(', ').replace(/^./, (c) => c.toUpperCase())
+      : 'No suggestions';
+  return settings.autofillOnPageLoad ? `${menu} · Fills on page load` : menu;
+}
+
+/** Who is signed in where, when the vault last synced, and lock or log out. */
+function AccountCard() {
+  const ctx = usePopup();
+  const { email, serverUrl, lastSync, liveSync } = ctx.status;
+  const [busy, setBusy] = useState(false);
+
+  async function logOut() {
+    const ok = await ctx.confirm(
+      `Log out of ${email ?? 'this account'}? Vibepass forgets this vault on this browser until you log in again with your master password.`,
+      'Log out',
+    );
+    if (!ok) return;
+    setBusy(true);
+    sendMessage('vault:logout').then(ctx.onStatus, (e: unknown) => {
+      setBusy(false);
+      ctx.toast(errorMessage(e, 'Could not log out'));
+    });
+  }
+
+  return (
+    <section class="account-card">
+      <div class="account-id">
+        <span class="avatar" aria-hidden="true">
+          {(email ?? '?').charAt(0).toUpperCase()}
+        </span>
+        <div class="text">
+          <span class="name">{email}</span>
+          <span class="muted small">{serverUrl ? hostOf(serverUrl) : ''}</span>
+        </div>
+      </div>
+      {lastSync && (
+        <p class="muted small" title={new Date(lastSync).toLocaleString()}>
+          Synced {relativeTime(lastSync)}
+          {liveSync && ' · Live updates on'}
+        </p>
+      )}
+      <div class="row">
+        <button
+          type="button"
+          class="secondary"
+          onClick={() => {
+            void sendMessage('vault:lock').then(ctx.onStatus);
+          }}
+        >
+          <Lock size={14} aria-hidden="true" />
+          Lock now
+        </button>
+        <button type="button" class="secondary" disabled={busy} onClick={() => void logOut()}>
+          <LogOut size={14} aria-hidden="true" />
+          Log out
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function relativeTime(iso: string, now = Date.now()): string {
+  const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const abs = Math.abs(seconds);
+  if (abs < 45) return 'just now';
+  if (abs < 3600) return rtf.format(Math.round(seconds / 60), 'minute');
+  if (abs < 86400) return rtf.format(Math.round(seconds / 3600), 'hour');
+  return rtf.format(Math.round(seconds / 86400), 'day');
 }

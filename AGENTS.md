@@ -149,7 +149,10 @@ These are not style preferences. A change that breaks one is a bug.
 - Popup and content scripts get decrypted values only on demand, for the one item the user acted
   on. The inline menu gets names and usernames, never secrets.
 - Autofill happens only on a user gesture, and only for items saved for that site; anything
-  else (mismatch, https item on an http page) asks first. In frames
+  else (mismatch, https item on an http page) asks first. The one exception is the opt-in,
+  off-by-default `autofillOnPageLoad` setting (Bitwarden parity, asked for by Alan 2026-12-02):
+  the top page's best saved login, on a secure page, into empty fields only, never a re-prompt
+  item, a frame, or a one-time code (`pageLoaded` in `src/background/autofill.ts`). In frames
   ([ADR 0004](docs/adr/0004-frame-autofill.md)): a login only where the frame's own origin
   matches it; a card or address only into visible https frames from the page's own site or a
   known payment provider (`src/background/payment-frames.ts`), others ask first; each frame

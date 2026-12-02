@@ -392,7 +392,7 @@ try {
   }
 
   // Turned off in settings: no card menu.
-  await send('settings:set', { inlineMenuCards: false });
+  await send('settings:set', { inlineMenuCards: false, inlineMenuIdentities: false });
   await site.goto('http://127.0.0.1:8090/checkout');
   await site.click('#ccnum');
   await site.waitForTimeout(500);

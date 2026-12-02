@@ -196,8 +196,18 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
         identity: Boolean(fields.identity as unknown),
       };
     },
-    'autofill:page-ready': ({ loginForms }, sender) => {
-      log.debug('page ready', { tabId: sender.tab?.id ?? -1, loginForms });
+    'autofill:page-ready': async ({ loginForms }, sender) => {
+      const tabId = sender.tab?.id;
+      const url = sender.url;
+      log.debug('page ready', { tabId: tabId ?? -1, loginForms });
+      // Only the top page fills on load, and only for the page the browser says sent this.
+      if (loginForms === 0 || !ctx.autofill) return undefined;
+      if (tabId === undefined || sender.frameId !== 0 || url === undefined) return undefined;
+      // Restores an unlocked vault after the worker restarted, like the inline menu does.
+      await service.status();
+      await ctx.autofill.pageLoaded(tabId, url).catch(() => {
+        log.debug('fill on page load skipped');
+      });
       return undefined;
     },
     'autofill:frame-ready': (_request, sender) => {

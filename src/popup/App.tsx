@@ -11,7 +11,7 @@ import { GeneratorView } from './components/GeneratorView';
 import { ItemView } from './components/ItemView';
 import { LockScreen } from './components/LockScreen';
 import { QuickFind } from './components/QuickFind';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsPage } from './components/SettingsView';
 import { SetupScreen } from './components/SetupScreen';
 import { TrashView } from './components/TrashView';
 import type { NewItemType } from '../vault/draft';
@@ -21,7 +21,7 @@ import { activeTab, modLabel, type ActiveTab, type RepromptAnswer } from './lib'
 type View =
   | { kind: 'list' }
   | { kind: 'item'; id: string }
-  | { kind: 'settings' }
+  | { kind: 'settings'; page: SettingsPage | null }
   | { kind: 'edit'; id: string | null; type: NewItemType }
   | { kind: 'generator' }
   | { kind: 'folders' }
@@ -124,7 +124,13 @@ export function App() {
     setView({ kind: 'list' });
   }, []);
   const toSettings = useCallback(() => {
-    setView({ kind: 'settings' });
+    setView({ kind: 'settings', page: null });
+  }, []);
+  const toVaultSettings = useCallback(() => {
+    setView({ kind: 'settings', page: 'vault' });
+  }, []);
+  const toSettingsPage = useCallback((page: SettingsPage | null) => {
+    setView({ kind: 'settings', page });
   }, []);
   const open = useCallback((id: string) => {
     setView({ kind: 'item', id });
@@ -179,6 +185,8 @@ export function App() {
         case 'settings':
           screen = (
             <SettingsView
+              page={view.page}
+              onPage={toSettingsPage}
               onBack={back}
               onSettings={setSettings}
               onOpen={(kind) => {
@@ -191,10 +199,10 @@ export function App() {
           screen = <GeneratorView onBack={back} />;
           break;
         case 'folders':
-          screen = <FoldersView onBack={toSettings} />;
+          screen = <FoldersView onBack={toVaultSettings} />;
           break;
         case 'trash':
-          screen = <TrashView onBack={toSettings} onOpen={open} />;
+          screen = <TrashView onBack={toVaultSettings} onOpen={open} />;
           break;
         case 'list':
           screen = (

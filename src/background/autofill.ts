@@ -21,6 +21,7 @@ import type {
   FrameInfo,
   IdentityFill,
   InlineMenuItem,
+  InlineMenuOffer,
   InlineMenuState,
   PageInfo,
   SaveAnswer,
@@ -72,6 +73,17 @@ export interface FillRequest {
   masterPassword?: string | undefined;
   /** The popup's session, which may already have passed the re-prompt. */
   session?: string | undefined;
+}
+
+/** What the inline menu offers with these settings, or null when it is off. */
+export function menuOffer(settings: Settings): InlineMenuOffer | null {
+  if (!settings.inlineMenu) return null;
+  const offer = {
+    logins: settings.inlineMenuLogins,
+    cards: settings.inlineMenuCards,
+    identities: settings.inlineMenuIdentities,
+  };
+  return offer.logins || offer.cards || offer.identities ? offer : null;
 }
 
 export function createAutofill(deps: AutofillDeps) {
@@ -404,16 +416,19 @@ export function createAutofill(deps: AutofillDeps) {
 
   /** What the inline menu should list for a page. The caller checks the vault is current. */
   async function menu(tabId: number, url: string): Promise<InlineMenuState> {
-    if (!(await deps.settings()).inlineMenu) return { state: 'off' };
-    if (!deps.vault.isUnlocked) return { state: 'locked' };
-    const items: InlineMenuItem[] = loginsFor(tabId, url).map(({ hit, recent: isRecent }) => ({
-      id: hit.id,
-      name: hit.name,
-      username: hit.subtitle,
-      reprompt: hit.reprompt,
-      recent: isRecent,
-    }));
     const settings = await deps.settings();
+    const offer = menuOffer(settings);
+    if (!offer) return { state: 'off' };
+    if (!deps.vault.isUnlocked) return { state: 'locked', offer };
+    const items: InlineMenuItem[] = offer.logins
+      ? loginsFor(tabId, url).map(({ hit, recent: isRecent }) => ({
+          id: hit.id,
+          name: hit.name,
+          username: hit.subtitle,
+          reprompt: hit.reprompt,
+          recent: isRecent,
+        }))
+      : [];
     const row =
       (type: 'card' | 'identity') =>
       (hit: CipherSummary): InlineMenuItem => ({
@@ -426,14 +441,13 @@ export function createAutofill(deps: AutofillDeps) {
       });
     return {
       state: 'unlocked',
+      offer,
       items,
-      canGenerate: true,
+      canGenerate: offer.logins,
       offerToSave: settings.allowEdits && settings.offerToSave,
-      ...(settings.inlineMenuCards
-        ? {
-            cards: deps.search.ofType(CipherType.Card).map(row('card')),
-            identities: deps.search.ofType(CipherType.Identity).map(row('identity')),
-          }
+      ...(offer.cards ? { cards: deps.search.ofType(CipherType.Card).map(row('card')) } : {}),
+      ...(offer.identities
+        ? { identities: deps.search.ofType(CipherType.Identity).map(row('identity')) }
         : {}),
     };
   }
@@ -443,7 +457,8 @@ export function createAutofill(deps: AutofillDeps) {
    * never forced, and never for a re-prompt item: the popup asks for the master password.
    */
   async function fillFromMenu(tabId: number, id: string): Promise<FillResult> {
-    if (!(await deps.settings()).inlineMenu) throw new Error('The inline menu is turned off');
+    const offer = menuOffer(await deps.settings());
+    if (!offer) throw new Error('The inline menu is turned off');
     const summary = deps.vault.summary(id);
     if (summary?.reprompt) {
       const what =
@@ -454,13 +469,47 @@ export function createAutofill(deps: AutofillDeps) {
             : 'login';
       throw new CodedError(`Open Vibepass to fill this ${what}`, 'reprompt-required');
     }
-    if (
-      (summary?.type === CipherType.Card || summary?.type === CipherType.Identity) &&
-      !(await deps.settings()).inlineMenuCards
-    ) {
-      throw new Error('Cards and identities are turned off in the inline menu');
+    if (summary?.type === CipherType.Card && !offer.cards) {
+      throw new Error('Cards are turned off in the inline menu');
+    }
+    if (summary?.type === CipherType.Identity && !offer.identities) {
+      throw new Error('Identities are turned off in the inline menu');
+    }
+    if (summary?.type === CipherType.Login && !offer.logins) {
+      throw new Error('Logins are turned off in the inline menu');
     }
     return fill({ tabId, id });
+  }
+
+  /**
+   * Autofill on page load (off by default). A page with a password field finished loading in the
+   * top frame: fill the best login saved for it, but only on a secure page, never a re-prompt
+   * item, never into frames, and only into empty fields. Returns what was filled.
+   */
+  async function pageLoaded(tabId: number, url: string): Promise<string[]> {
+    if (!(await deps.settings()).autofillOnPageLoad || !deps.vault.isUnlocked) return [];
+    const page = deps.search.pageFor(url);
+    if (!page || !isSecurePage(page.url)) return [];
+    const best = loginsFor(tabId, url)[0]?.hit;
+    if (!best || best.reprompt) return [];
+    if (matchItem(best.uris, page) === MatchQuality.None) return [];
+    const { item } = await deps.service.fillData(best.id, {});
+    const answer = await deps.tabs.send(
+      tabId,
+      {
+        source: 'vibepass',
+        type: 'content:fill',
+        origin: page.url.origin,
+        username: item.login?.username ?? null,
+        password: item.login?.password ?? null,
+        totp: null,
+        onlyEmpty: true,
+      },
+      0,
+    );
+    const filled = filledOf(answer);
+    if (filled.length > 0) recent.set(tabId, { id: best.id, at: now() });
+    return filled;
   }
 
   // --- Save and update banner -------------------------------------------------------------
@@ -622,6 +671,7 @@ export function createAutofill(deps: AutofillDeps) {
     inspect,
     inspectTab,
     menu,
+    pageLoaded,
     submitted,
     pendingPrompt,
     offersToSave,

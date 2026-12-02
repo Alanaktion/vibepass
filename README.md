@@ -8,7 +8,7 @@ autofill, and a calm item view. Nothing to migrate.
 > TOTP codes, autofill, auto-lock, clipboard clearing, background sync, two-step login,
 > organization items), plus creating, editing, and organizing items, a password generator, and
 > saving logins from web pages. Editing is **off by default**: turn on "Let Vibepass edit my
-> vault" in Settings. Until then Vibepass never writes to your vault.
+> vault" in Settings, Vault. Until then Vibepass never writes to your vault.
 
 ## Using it
 
@@ -41,29 +41,42 @@ autofill, and a calm item view. Nothing to migrate.
   name, expiry (drop-downs or one MM/YY box, in the format the field asks for), and security
   code; or names, street, city, state, ZIP, country, email, and phone, matching drop-downs by
   name or code. On a checkout with shipping and billing addresses, only the section you're in
-  is filled. Cards with master password re-prompt fill from the popup. Settings can turn cards
-  and identities off in the inline menu.
+  is filled. Cards with master password re-prompt fill from the popup.
+- **Choosing what the inline menu shows:** Settings, Autofill, "Show suggestions for" has a box
+  each for passwords (logins, and strong passwords on sign-up forms), cards, and identities, so
+  the menu can be just for passwords. "Show autofill suggestions" turns the menu off entirely.
+- **Fill on page load** (off by default, like Bitwarden's "autofill on page load"): Settings,
+  Autofill. When a page with a login form loads, Vibepass fills the best login saved for it
+  without a click. Only on secure pages (https, or localhost), only into the top page (never
+  frames), only into empty fields, never for items with master password re-prompt, and never
+  a one-time code. Focus stays where it was. A compromised page could read a login filled this
+  way before you notice, which is why it's off by default and asks before turning on.
 - **Embedded forms:** card fields inside a payment provider's frame (Stripe, Braintree, Adyen,
   Square, Shopify, and others) fill too, also when each field is its own frame. Each frame gets
   only its own field: the card number's frame never sees the security code. Logins fill inside
   a frame from another site when the login is saved for that site. Fill these from the popup or
   the shortcut, or from the inline menu on a field of the page itself (the name on the card);
   the inline menu doesn't open inside the frames yet.
-- Vibepass only fills on your gesture, and only for items saved for that site: for a login in
+- Apart from fill on page load, Vibepass only fills on your gesture, and only for items saved for that site: for a login in
   a frame, the frame's own site. It asks before filling anything else, or an https login into
   an http page. Cards and identities have no websites, so they fill into any page's form, but
   Vibepass asks before filling a card into a page without a secure connection, and before
   filling a card or address into a frame from another site that isn't a known payment
   provider. Frames that are hidden, see-through, or covered are never filled.
 - Copied secrets are cleared from the clipboard after 30 seconds, and the vault locks after 15
-  minutes idle or when your computer locks. Both are in Settings (gear icon).
-- **Editing** (after turning it on in Settings): the + button starts a new login (for the current
+  minutes idle or when your computer locks. Both are in Settings (gear icon), "Lock and
+  unlock".
+- **Settings** (gear icon) opens to your account (Lock now, Log out) and four pages: Autofill,
+  Lock and unlock, Vault, and Keyboard shortcuts. Escape goes back a page. Keyboard shortcuts
+  shows the browser-wide shortcuts as the browser has them now, a button to change them, and
+  the keys that work inside Vibepass and in the inline menu.
+- **Editing** (after turning it on in Settings, Vault): the + button starts a new login (for the current
   site), secure note, card, or identity. Cards fill in the brand from the number; card numbers,
   security codes, and identity documents stay masked in the editor until you show them. In an
   item, the pencil (or E) edits it and the star favorites it; the folder menu and
   "Move to trash" are under the fields. In the editor, Ctrl+S (⌘S) saves and Escape cancels.
   If the item changed on another device since you opened it, Vibepass asks before saving over
-  it. Folders and the trash (restore, or delete for good) are in Settings.
+  it. Folders and the trash (restore, or delete for good) are in Settings, Vault.
 - **Organizations:** if you belong to one, the editor's "Saved in" picker saves a new item to an
   organization instead of your own vault, in the collections you tick (only collections you can
   add items to are offered). Picking an organization for one of your own items moves it there,
@@ -77,12 +90,12 @@ autofill, and a calm item view. Nothing to migrate.
   don't declare them). After you sign in, sign up,
   or change a password, a small banner offers to save the login or update the saved password.
   You can edit the name before saving, pick which login to update, or say "Never for this site".
-- **Unlock with a PIN:** Settings, "Unlock with a PIN…". By default the PIN works until the
+- **Unlock with a PIN:** Settings, Lock and unlock, "Set up PIN…". By default the PIN works until the
   browser restarts, then the master password is needed once; "Ask for my master password after
   the browser restarts" can be turned off. Five wrong PINs in a row turn PIN unlock off until
   the next master password unlock, which turns it back on without asking for the PIN again.
   Optionally, the PIN also answers items with master password re-prompt.
-- **Touch ID and Windows Hello:** Settings, "Unlock with Touch ID". Vibepass saves a passkey
+- **Touch ID and Windows Hello:** Settings, Lock and unlock, "Unlock with Touch ID". Vibepass saves a passkey
   named "Vibepass unlock" for your vault server's domain and unlocks with it, without
   Bitwarden's desktop app. Unlocking opens a small window for the browser's prompt. Needs Chrome
   or Edge 122+ or Firefox 150+ (Firefox only with a server that has a domain name).
@@ -102,7 +115,7 @@ autofill, and a calm item view. Nothing to migrate.
   onto a login you already have for the site. If Vibepass is locked it offers to unlock first.
   While it's on, Vibepass tells sites a passkey authenticator is available, since some (such as
   Microsoft) hide passkey sign-in on devices without one.
-  "Use passkeys saved in Vibepass" in Settings turns this off. Not yet: passkeys in the inline
+  "Use passkeys saved in Vibepass" in Settings, Autofill turns this off. Not yet: passkeys in the inline
   menu (sites that only offer them as autofill suggestions), cross-origin iframes, and items
   with master password re-prompt.
 - **Finding login fields:** Vibepass uses Bitwarden's field-detection keywords and its curated
@@ -113,7 +126,7 @@ autofill, and a calm item view. Nothing to migrate.
   sharing one account (themeforest.net and envato.com), under their own heading; filling one
   asks first, because it isn't saved for the site you're on.
 - To stop the browser's own password manager from offering to save or fill passwords, turn on
-  "Turn off the browser's built-in password manager" in Settings. Vibepass asks for the
+  "Turn off the browser's password manager" in Settings, Autofill. Vibepass asks for the
   `privacy` permission only then. Browsers have no API for an extension to register as the
   password provider, so this is the closest equivalent (the official Bitwarden extension does
   the same).
