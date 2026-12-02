@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import browser from '../shared/browser';
 import { isStatusEvent, type VaultStatus } from '../shared/messages';
 import { sendMessage } from '../shared/messaging';
+import { DEFAULT_LIST_VIEW, listViewStore, type ListView } from '../storage/list-view';
 import type { Settings } from '../storage/settings';
 import { Ctx, type PageForms, type PopupContext } from './context';
 import { Dialog, Toast, type DialogRequest } from './components/Dialogs';
@@ -37,6 +38,7 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'list' });
   const [showTour, setShowTour] = useState(false);
   const [query, setQuery] = useState('');
+  const [listView, setListView] = useState<ListView | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [toast, setToast] = useState<{ message: string; at: number } | null>(null);
 
@@ -45,6 +47,9 @@ export function App() {
       setError(e instanceof Error ? e.message : 'Could not reach the background worker');
     });
     sendMessage('settings:get').then(setSettings, () => undefined);
+    listViewStore.load().then(setListView, () => {
+      setListView(DEFAULT_LIST_VIEW);
+    });
     void activeTab().then(setTab);
     // The worker broadcasts status changes (auto-lock, background sync) to open popups.
     const listener = (message: unknown) => {
@@ -209,6 +214,11 @@ export function App() {
             <QuickFind
               query={query}
               onQuery={setQuery}
+              listView={listView}
+              onListView={(next) => {
+                setListView(next);
+                void listViewStore.save(next).catch(() => undefined);
+              }}
               onOpen={open}
               onSettings={toSettings}
               onNew={(type) => {

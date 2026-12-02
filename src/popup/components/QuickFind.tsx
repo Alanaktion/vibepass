@@ -2,14 +2,16 @@ import { KeyRound, Lock, RefreshCw, Search, Settings, Star, X } from 'lucide-pre
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
+import type { ListView } from '../../storage/list-view';
 import type { NewItemType } from '../../vault/draft';
 import { displayHost } from '../../vault/uri';
-import { CipherType, type SearchHit } from '../../vault/types';
+import { CipherType, type ListSortKey, type SearchHit } from '../../vault/types';
 import { copyField, fillItem } from '../actions';
 import { usePopup } from '../context';
 import { canFillItem, hasMod, iconUrl, modLabel } from '../lib';
 import { ItemIcon } from './Dialogs';
 import { IconButton } from './IconButton';
+import { categoryNoun, ListControls } from './ListControls';
 import { NewItemMenu } from './NewItemMenu';
 
 interface Props {
@@ -21,6 +23,9 @@ interface Props {
   /** Keeps the query when coming back from an item. */
   query: string;
   onQuery: (query: string) => void;
+  /** The saved category filter and sort; null until loaded. */
+  listView: ListView | null;
+  onListView: (view: ListView) => void;
 }
 
 const TYPE_LABEL: Record<CipherType, string> = {
@@ -37,7 +42,16 @@ const TYPE_LABEL: Record<CipherType, string> = {
  * opens the item, and Mod+C, Mod+Shift+C, Mod+Alt+C copy the username, password, and
  * one-time password.
  */
-export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQuery }: Props) {
+export function QuickFind({
+  onOpen,
+  onSettings,
+  onNew,
+  onGenerator,
+  query,
+  onQuery,
+  listView,
+  onListView,
+}: Props) {
   const ctx = usePopup();
   const { status, tab, settings, pageForms } = ctx;
   const [results, setResults] = useState<SearchHit[]>([]);
@@ -46,6 +60,8 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    // Wait for the saved filter and sort, so the list doesn't load twice.
+    if (!listView) return;
     let cancelled = false;
     const formTypes = [
       ...(pageForms?.card ? [CipherType.Card] : []),
@@ -55,6 +71,8 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
       query,
       ...(tab?.url ? { url: tab.url } : {}),
       ...(formTypes.length ? { formTypes } : {}),
+      ...(listView.type === null ? {} : { type: listView.type }),
+      sort: listView.sort,
     };
     sendMessage('vault:search', request).then(
       (items) => {
@@ -70,7 +88,7 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
       cancelled = true;
     };
     // Re-run when a sync changes the vault, not only when the query changes.
-  }, [query, tab?.url, status.version, pageForms?.card, pageForms?.identity]);
+  }, [query, tab?.url, status.version, pageForms?.card, pageForms?.identity, listView]);
 
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -122,6 +140,9 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
   const sharedCount = results.filter((r) => r.sharedSite).length;
   const host = tab?.url ? safeHost(tab.url) : null;
   const mod = modLabel();
+  const sortBy = listView?.sort.by ?? 'title';
+  const dateSort = sortBy === 'title' ? null : sortBy;
+  const noun = categoryNoun(listView?.type ?? null);
 
   return (
     <main class="screen quick">
@@ -160,6 +181,7 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
         </div>
         {settings?.allowEdits && <NewItemMenu onNew={onNew} />}
       </header>
+      {listView && <ListControls view={listView} onChange={onListView} />}
       {status.syncError && (
         <p role="alert" class="banner error">
           Sync failed: {status.syncError}
@@ -168,6 +190,10 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
       <ul class="results" id="results" role="listbox" aria-label="Results" ref={listRef}>
         {results.map((item, index) => {
           const suggested = formCount + siteCount + sharedCount;
+          const month = dateSort && index >= suggested ? monthOf(item, dateSort) : null;
+          const previous = results[index - 1];
+          const previousMonth =
+            dateSort && previous && index > suggested ? monthOf(previous, dateSort) : null;
           const header =
             index === 0 && item.formMatch
               ? 'Suggested for this form'
@@ -175,9 +201,13 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
                 ? `Suggested for ${host ?? 'this site'}`
                 : index === formCount + siteCount && item.sharedSite
                   ? `Saved for sites that share ${host ?? 'this site'}’s sign-in`
-                  : index === suggested && suggested > 0
-                    ? 'All items'
-                    : null;
+                  : month !== null
+                    ? month !== previousMonth
+                      ? month
+                      : null
+                    : index === suggested && suggested > 0
+                      ? `All ${noun}`
+                      : null;
           const itemHost = displayHost(item.uris);
           return (
             <Fragment key={item.id}>
@@ -230,7 +260,13 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
       </ul>
       {results.length === 0 && (
         <div class="empty">
-          <p class="muted">{query ? `No items match “${query}”` : 'Your vault is empty'}</p>
+          <p class="muted">
+            {query
+              ? `No ${noun} match “${query}”`
+              : listView?.type
+                ? `No ${noun} yet`
+                : 'Your vault is empty'}
+          </p>
           {settings?.allowEdits && (
             <div class="row center wrap">
               <button
@@ -306,6 +342,15 @@ export function QuickFind({ onOpen, onSettings, onNew, onGenerator, query, onQue
       </footer>
     </main>
   );
+}
+
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+/** The month heading for an item in a date-sorted list, such as "November 2026". */
+function monthOf(item: SearchHit, by: ListSortKey): string {
+  const value = by === 'created' ? (item.creationDate ?? item.revisionDate) : item.revisionDate;
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isNaN(time) ? 'No date' : monthFormat.format(time);
 }
 
 function safeHost(url: string): string | null {

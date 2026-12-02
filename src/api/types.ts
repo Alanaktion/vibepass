@@ -104,6 +104,8 @@ export interface CipherResponse {
   notes: string | null;
   favorite: boolean;
   revisionDate: string;
+  /** Sent by Bitwarden and Vaultwarden, though older fixtures and servers may leave it out. */
+  creationDate?: string;
   deletedDate: string | null;
   /** 1 = ask for the master password again before showing or filling secrets. */
   reprompt?: number;

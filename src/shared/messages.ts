@@ -21,6 +21,7 @@ import type {
   PasswordHistoryEntry,
   SaveTarget,
   SearchHit,
+  ListSort,
   TrashItem,
 } from '../vault/types';
 import type { ErrorCode } from './errors';
@@ -279,8 +280,17 @@ export interface MessageMap {
   'vault:lock': { request: undefined; response: VaultStatus };
   'vault:sync': { request: undefined; response: VaultStatus };
   'vault:search': {
-    /** `formTypes`: the page has a card or address form, so those items come first. */
-    request: { query: string; url?: string; formTypes?: CipherType[] };
+    /**
+     * `formTypes`: the page has a card or address form, so those items come first. `type` shows
+     * only items of that type; `sort` orders the list (suggestions for the page stay first).
+     */
+    request: {
+      query: string;
+      url?: string;
+      formTypes?: CipherType[];
+      type?: CipherType;
+      sort?: ListSort;
+    };
     response: SearchHit[];
   };
   'vault:item': { request: { id: string } & RepromptFields; response: CipherDetail };

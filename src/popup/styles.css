@@ -1268,3 +1268,44 @@ kbd {
 .key-row dd {
   margin: 0;
 }
+
+/* Category filter and sort, between the search bar and the list. */
+.list-controls {
+  align-items: center;
+  margin: 2px -2px 0;
+}
+
+.list-controls button.category {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-color: transparent;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.list-controls button.category:hover,
+.list-controls button.category[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.list-controls button.category svg:last-child {
+  color: var(--muted);
+}
+
+.menu.start {
+  right: auto;
+  left: 0;
+}
+
+.menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.menu .check {
+  color: var(--accent);
+}

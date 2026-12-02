@@ -8,7 +8,7 @@
 import MiniSearch from 'minisearch';
 import { clearMatchCache, matchScore, parseUri, savedDomain } from '../vault/match';
 import { sharedCredentialDomains } from '../vault/site-data';
-import type { CipherSummary, CipherType, SearchHit } from '../vault/types';
+import type { CipherSummary, CipherType, ListSort, SearchHit } from '../vault/types';
 
 export interface SearchOptions {
   /** The page the user is on; its matches rank first. */
@@ -18,6 +18,14 @@ export interface SearchOptions {
    * first, as suggestions for the form.
    */
   formTypes?: readonly CipherType[];
+  /** Only items of this type. */
+  type?: CipherType;
+  /**
+   * List order. Title (the default) lists favorites first, then by name, and keeps search
+   * results by relevance; a date sort orders search results by date too. Items suggested for
+   * the page always come first.
+   */
+  sort?: ListSort;
   limit?: number;
 }
 
@@ -73,6 +81,15 @@ function createMiniSearch(): MiniSearch<Doc> {
 }
 
 const DEFAULT_LIMIT = 50;
+
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/** Milliseconds since the epoch for a date sort; items without the date sort as oldest. */
+function dateOf(item: CipherSummary, by: 'created' | 'modified'): number {
+  const value = by === 'created' ? (item.creationDate ?? item.revisionDate) : item.revisionDate;
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isNaN(time) ? 0 : time;
+}
 
 export function createSearchIndex(): SearchIndex {
   let mini = createMiniSearch();
@@ -142,16 +159,28 @@ export function createSearchIndex(): SearchIndex {
       const needle = query.trim();
 
       const formTypes = needle === '' ? (options.formTypes ?? []) : [];
+      const type = options.type;
+      const inType = (item: CipherSummary) => type === undefined || item.type === type;
+      const sort = options.sort;
       let scored: { item: CipherSummary; score: number }[];
       if (needle === '') {
-        // No query: site matches, then favorites, then everything, alphabetically.
-        scored = ordered.map((item) => ({ item, score: item.favorite ? 1 : 0 }));
+        scored = ordered.filter(inType).map((item) => ({ item, score: 0 }));
       } else {
         scored = [];
         for (const result of mini.search(needle)) {
           const item = byId.get(result.id as string);
-          if (item) scored.push({ item, score: result.score });
+          if (item && inType(item)) scored.push({ item, score: result.score });
         }
+      }
+      if (sort?.by === 'created' || sort?.by === 'modified') {
+        const by = sort.by;
+        const sign = sort.descending ? 1 : -1;
+        for (const entry of scored) entry.score = sign * dateOf(entry.item, by);
+      } else if (needle === '') {
+        // No query: favorites, then everything by name.
+        const sign = sort?.descending ? -1 : 1;
+        scored.sort((a, b) => sign * byName.compare(a.item.name, b.item.name));
+        for (const entry of scored) entry.score = entry.item.favorite ? 1 : 0;
       }
 
       const ranked = scored.map(({ item, score }) => {
@@ -159,8 +188,8 @@ export function createSearchIndex(): SearchIndex {
         const form = formTypes.includes(item.type) ? 1 : 0;
         return { item, score, form, site: site > 0 ? site : sharedRank(item, page) };
       });
-      // Stable sort: suggestions for the page's form, then site match quality, then relevance
-      // (or favorites, with no query).
+      // Stable sort: suggestions for the page's form, then site match quality, then relevance,
+      // date, or favorites (with no query, already in name order).
       ranked.sort((a, b) => b.form - a.form || b.site - a.site || b.score - a.score);
       return ranked.slice(0, limit).map(({ item, site, form }): SearchHit => {
         if (form) return { ...item, siteMatch: false, formMatch: true };

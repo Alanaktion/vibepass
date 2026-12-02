@@ -50,6 +50,87 @@ describe('quick find', () => {
     expect(index.ofType(CipherType.Identity).map((i) => i.id)).toEqual(['7']);
   });
 
+  describe('category filter and sort', () => {
+    const dated = [
+      item('a', 'beta', 'https://beta.test', {
+        creationDate: '2026-01-05T00:00:00Z',
+        revisionDate: '2026-11-20T00:00:00Z',
+      }),
+      item('b', 'Alpha', 'https://alpha.test', {
+        creationDate: '2025-06-01T00:00:00Z',
+        revisionDate: '2026-02-01T00:00:00Z',
+      }),
+      item('c', 'item 10', '', {
+        type: CipherType.SecureNote,
+        creationDate: '2026-03-01T00:00:00Z',
+        revisionDate: '2026-03-01T00:00:00Z',
+      }),
+      item('d', 'item 9', '', {
+        type: CipherType.SecureNote,
+        revisionDate: '2024-01-01T00:00:00Z',
+      }),
+      item('e', 'Gamma card', '', { type: CipherType.Card, favorite: true }),
+    ];
+    const ids = (hits: { id: string }[]) => hits.map((h) => h.id);
+
+    it('lists favorites, then by name, A to Z or Z to A', () => {
+      const index = createSearchIndex();
+      index.replaceAll(dated);
+      expect(ids(index.search(''))).toEqual(['e', 'b', 'a', 'd', 'c']);
+      expect(ids(index.search('', { sort: { by: 'title', descending: true } }))).toEqual([
+        'e',
+        'c',
+        'd',
+        'a',
+        'b',
+      ]);
+    });
+
+    it('shows only one type, for browsing and searching', () => {
+      const index = createSearchIndex();
+      index.replaceAll(dated);
+      expect(ids(index.search('', { type: CipherType.SecureNote }))).toEqual(['d', 'c']);
+      expect(ids(index.search('item', { type: CipherType.Login }))).toEqual([]);
+      expect(ids(index.search('', { type: CipherType.Card }))).toEqual(['e']);
+    });
+
+    it('sorts by date modified or created, newest or oldest first, undated items as oldest', () => {
+      const index = createSearchIndex();
+      index.replaceAll(dated);
+      expect(ids(index.search('', { sort: { by: 'modified', descending: true } }))).toEqual([
+        'a',
+        'c',
+        'b',
+        'd',
+        'e',
+      ]);
+      // Created falls back to modified when the server didn't send it.
+      expect(ids(index.search('', { sort: { by: 'created', descending: false } }))).toEqual([
+        'e',
+        'd',
+        'b',
+        'a',
+        'c',
+      ]);
+      // A date sort orders search results too.
+      expect(ids(index.search('item', { sort: { by: 'modified', descending: true } }))).toEqual([
+        'c',
+        'd',
+      ]);
+    });
+
+    it('keeps items for the current site first in any order', () => {
+      const index = createSearchIndex();
+      index.replaceAll(dated);
+      const hits = index.search('', {
+        url: 'https://alpha.test/',
+        sort: { by: 'modified', descending: true },
+      });
+      expect(ids(hits)).toEqual(['b', 'a', 'c', 'd', 'e']);
+      expect(hits[0]?.siteMatch).toBe(true);
+    });
+  });
+
   it('matches name, username, and website by prefix, case-insensitively', () => {
     const index = createSearchIndex();
     index.replaceAll(items);

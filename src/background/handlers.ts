@@ -170,12 +170,14 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:logout': () => service.logout(),
     'vault:sync': () => service.sync(),
 
-    'vault:search': async ({ query, url, formTypes }) => {
+    'vault:search': async ({ query, url, formTypes, type, sort }) => {
       await service.status();
       if (!vault.isUnlocked) return [];
       return search.search(query, {
         ...(url === undefined ? {} : { url }),
         ...(formTypes === undefined ? {} : { formTypes }),
+        ...(type === undefined ? {} : { type }),
+        ...(sort === undefined ? {} : { sort }),
       });
     },
     'vault:item': ({ id, ...auth }) => service.item(id, auth),

@@ -241,6 +241,8 @@ async function decryptSummary(
       collectionIds: cipher.collectionIds ?? [],
       hasTotp: Boolean(cipher.login?.totp),
       reprompt: cipher.reprompt === 1,
+      revisionDate: cipher.revisionDate,
+      ...(cipher.creationDate ? { creationDate: cipher.creationDate } : {}),
     },
     notes: cipher.reprompt === 1 ? null : await maybe(cipher.notes),
   };

@@ -53,6 +53,19 @@ export interface CipherSummary {
   hasTotp: boolean;
   /** The item asks for the master password before secrets are shown or filled. */
   reprompt: boolean;
+  /** When the item last changed (ISO 8601), for sorting the list by date. */
+  revisionDate?: string;
+  /** When the item was created (ISO 8601). */
+  creationDate?: string;
+}
+
+/** What the vault list is sorted by. */
+export type ListSortKey = 'title' | 'created' | 'modified';
+
+/** How the vault list is sorted. `descending` is Z to A for titles, newest first for dates. */
+export interface ListSort {
+  by: ListSortKey;
+  descending: boolean;
 }
 
 /** An item in the trash. */

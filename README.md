@@ -66,6 +66,11 @@ autofill, and a calm item view. Nothing to migrate.
 - Copied secrets are cleared from the clipboard after 30 seconds, and the vault locks after 15
   minutes idle or when your computer locks. Both are in Settings (gear icon), "Lock and
   unlock".
+- **Filter and sort:** the menu above the list shows all items or one kind (logins, secure
+  notes, cards, identities, SSH keys), and the sort button orders it by title (A to Z or Z to
+  A, favorites first) or by date created or modified (newest or oldest first, grouped by
+  month). Both stay as you left them the next time you open Vibepass. Items suggested for the
+  current page or form stay at the top either way.
 - **Settings** (gear icon) opens to your account (Lock now, Log out) and four pages: Autofill,
   Lock and unlock, Vault, and Keyboard shortcuts. Escape goes back a page. Keyboard shortcuts
   shows the browser-wide shortcuts as the browser has them now, a button to change them, and

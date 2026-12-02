@@ -176,7 +176,7 @@ describe('popup', () => {
     const calls = backend(base);
     render(<App />);
     expect(await screen.findByText('Suggested for login.example.com')).toBeTruthy();
-    expect(screen.getByText('All items')).toBeTruthy();
+    expect(within(screen.getByRole('listbox')).getByText('All items')).toBeTruthy();
     expect((await screen.findByRole('button', { name: 'Fill' })).textContent).toBe('Fill');
     const search = screen.getByLabelText('Search vault');
     await waitFor(() => {
@@ -219,7 +219,7 @@ describe('popup', () => {
     });
     render(<App />);
     expect(await screen.findByText('Suggested for this form')).toBeTruthy();
-    expect(screen.getByText('All items')).toBeTruthy();
+    expect(within(screen.getByRole('listbox')).getByText('All items')).toBeTruthy();
     fireEvent.keyDown(screen.getByLabelText('Search vault'), { key: 'Enter' });
     await waitFor(() => {
       expect(calls.find((c) => c.type === 'autofill:fill')?.payload).toMatchObject({ id: 'c' });
@@ -252,6 +252,59 @@ describe('popup', () => {
       expect(calls.some((c) => c.type === 'clipboard:copied')).toBe(true);
     });
     expect(await screen.findByText(/Password copied · clears in 30s/)).toBeTruthy();
+  });
+
+  it('filters by category and sorts by date, and remembers both after reopening', async () => {
+    const dated = (id: string, name: string, revisionDate: string): SearchHit => ({
+      ...hit(id, name, false),
+      revisionDate,
+    });
+    const calls = backend(base, {
+      'vault:search': (payload) => ({
+        ok: true,
+        data:
+          (payload as { sort?: { by: string } }).sort?.by === 'modified'
+            ? [
+                dated('n', 'Newer', '2026-11-20T12:00:00Z'),
+                dated('m', 'Also November', '2026-11-02T12:00:00Z'),
+                dated('o', 'Older', '2026-10-15T12:00:00Z'),
+              ]
+            : [hit('b', 'Other', false)],
+      }),
+    });
+    const view = render(<App />);
+    await screen.findByText('Other');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show: All items' }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Cards' }));
+    await waitFor(() => {
+      expect(calls.at(-1)?.payload).toMatchObject({ type: CipherType.Card });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort: Title, A to Z' }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Date modified' }));
+    expect(await screen.findByText('Newer')).toBeTruthy();
+    expect(calls.at(-1)?.payload).toMatchObject({
+      type: CipherType.Card,
+      sort: { by: 'modified', descending: true },
+    });
+    const month = (iso: string) =>
+      new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(
+        Date.parse(iso),
+      );
+    expect(screen.getAllByRole('presentation').map((li) => li.textContent)).toEqual([
+      month('2026-11-20T12:00:00Z'),
+      month('2026-10-15T12:00:00Z'),
+    ]);
+
+    // Reopening the popup keeps the filter and sort.
+    view.unmount();
+    render(<App />);
+    expect(
+      await screen.findByRole('button', { name: 'Sort: Date modified, Newest first' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show: Cards' })).toBeTruthy();
+    await browser.storage.local.remove('listView');
   });
 
   it('clears the search with its clear button', async () => {
