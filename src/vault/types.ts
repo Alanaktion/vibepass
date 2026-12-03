@@ -270,6 +270,21 @@ export interface SaveTarget {
   collections: { id: string; name: string; readOnly: boolean }[];
 }
 
+/** One vault scope in Settings (issue #13): My vault, or an organization. */
+export interface ScopeEntry {
+  /** `personal` or `org:<organizationId>` (see src/vault/scope.ts). */
+  id: string;
+  name: string;
+  /** Shown in the popup and used for autofill in this browser profile. */
+  enabled: boolean;
+  /** Appeared since the user last changed the setting; it starts hidden. */
+  isNew: boolean;
+}
+
+export interface ScopeView {
+  scopes: ScopeEntry[];
+}
+
 /** One previously used password, newest first. */
 export interface PasswordHistoryEntry {
   password: string;

@@ -19,6 +19,7 @@ import { SecuritySettings, lockSummary } from './SecuritySettings';
 import { VaultSettings } from './VaultSettings';
 import { ShortcutSettings, useShortcuts } from './ShortcutSettings';
 import { NavRow, SettingsGroup } from './SettingsControls';
+import { scopeSummary, useScopes } from './ScopeSettings';
 
 export type SettingsPage = 'autofill' | 'security' | 'vault' | 'shortcuts';
 
@@ -132,13 +133,8 @@ export function SettingsView({ page, onPage, onBack, onSettings, onOpen }: Props
                   onPage('security');
                 }}
               />
-              <NavRow
-                icon={Vault}
-                label="Vault"
-                page="vault"
-                summary={
-                  settings.allowEdits ? 'Editing on · Folders · Trash' : 'Editing off · Icons'
-                }
+              <VaultRow
+                settings={settings}
                 onClick={() => {
                   onPage('vault');
                 }}
@@ -153,6 +149,21 @@ export function SettingsView({ page, onPage, onBack, onSettings, onOpen }: Props
           </div>
         ))}
     </main>
+  );
+}
+
+function VaultRow({ settings, onClick }: { settings: Settings; onClick: () => void }) {
+  const [scopes] = useScopes();
+  const editing = settings.allowEdits ? 'Editing on · Folders · Trash' : 'Editing off · Icons';
+  const hidden = scopeSummary(scopes);
+  return (
+    <NavRow
+      icon={Vault}
+      label="Vault"
+      page="vault"
+      summary={hidden ? `${hidden} · Editing ${settings.allowEdits ? 'on' : 'off'}` : editing}
+      onClick={onClick}
+    />
   );
 }
 

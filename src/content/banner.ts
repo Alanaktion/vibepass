@@ -167,6 +167,16 @@ export class SaveBanner {
     if (prompt.kind === 'save') {
       card.append(this.el('div', 'title', `Save this login for ${prompt.host}?`));
       if (prompt.username) card.append(this.el('div', 'sub', prompt.username));
+      if (prompt.hiddenMatch) {
+        card.append(
+          this.el(
+            'div',
+            'sub',
+            'You have a login for this site in a vault that’s turned off here. This saves a new one.',
+          ),
+        );
+      }
+      if (prompt.destination) card.append(this.el('div', 'sub', `Saves to ${prompt.destination}`));
       const label = this.el('label', '', 'Name');
       const name = this.el('input', '');
       name.value = prompt.suggestedName;

@@ -402,6 +402,12 @@ Prioritized from beta feedback. Candidates from the spec:
   yet: a live check against real sites (Netlify, Vercel, GitHub, Google are unreachable from
   the cloud sandbox), curated button rules, popup-window providers (Apple, Google One Tap), and
   buttons in frames.
+- Vault scopes per browser profile (issue #13), **built 2026-12-03** ([ADR
+  0008](adr/0008-vault-scopes.md)): My vault and each organization can be turned off in
+  Settings, Vault; hidden items are left out in the worker (search, inline menu, shortcut, fill
+  on page load, Sign in with, TOTP, passkeys), new organizations start hidden, and new items
+  save to a shown vault. Checked by `tests/scope.test.ts`. Not yet: collection or folder scopes,
+  a collection picker in the save banner, and a live check against Vaultwarden.
 - Edge (likely little work beyond the Chrome build) and Safari (a larger port; decide whether to
   support it at all).
 - Breach and weak-password alerts.

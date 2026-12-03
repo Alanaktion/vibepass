@@ -3,6 +3,7 @@ import type { Settings } from '../../storage/settings';
 import { usePopup } from '../context';
 import type { SaveSettings } from './SettingsView';
 import { NavRow, SettingsGroup, Toggle } from './SettingsControls';
+import { ScopeSettings } from './ScopeSettings';
 
 interface Props {
   settings: Settings;
@@ -31,6 +32,8 @@ export function VaultSettings({ settings, save, onOpen }: Props) {
 
   return (
     <div class="settings-page">
+      <ScopeSettings />
+
       <SettingsGroup title="Editing">
         <Toggle
           label="Let Vibepass edit my vault (new)"

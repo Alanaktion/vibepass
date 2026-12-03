@@ -782,7 +782,10 @@ describe('popup', () => {
 
     it('creates an item in an organization, in the collections picked', async () => {
       const calls = writeBackend({
-        'vault:save-targets': () => ({ ok: true, data: targets }),
+        'vault:save-targets': () => ({
+          ok: true,
+          data: { personal: true, targets, preferred: { organizationId: null, collectionIds: [] } },
+        }),
         'vault:save': () => ({ ok: true, data: { id: 'new' } }),
       });
       render(<App />);
@@ -808,7 +811,12 @@ describe('popup', () => {
     });
 
     it('asks before moving a personal item into an organization', async () => {
-      const calls = writeBackend({ 'vault:save-targets': () => ({ ok: true, data: targets }) });
+      const calls = writeBackend({
+        'vault:save-targets': () => ({
+          ok: true,
+          data: { personal: true, targets, preferred: { organizationId: null, collectionIds: [] } },
+        }),
+      });
       render(<App />);
       fireEvent.click(await screen.findByText('Example Login'));
       fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -829,7 +837,10 @@ describe('popup', () => {
 
     it('keeps an organization item in its organization, with its collections editable', async () => {
       const calls = writeBackend({
-        'vault:save-targets': () => ({ ok: true, data: targets }),
+        'vault:save-targets': () => ({
+          ok: true,
+          data: { personal: true, targets, preferred: { organizationId: null, collectionIds: [] } },
+        }),
         'vault:edit': () => ({
           ok: true,
           data: {

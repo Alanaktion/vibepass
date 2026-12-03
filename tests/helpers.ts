@@ -1,3 +1,4 @@
+import type { ScopeRecord } from '../src/vault/scope';
 import { ApiClient } from '../src/api';
 import type { CipherResponse, SyncResponse } from '../src/api/types';
 import { VaultService, type ServiceDeps } from '../src/background/service';
@@ -347,6 +348,7 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pin: PinRecord | null;
     pinSession: PinEnvelope | null;
     biometric: BiometricRecord | null;
+    scopes: ScopeRecord | null;
     biometricGate: BiometricGate | null;
     pendingLogin: PendingLogin | null;
     /** Tabs the service opened (url), and closed (id). */
@@ -368,6 +370,7 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     pin: null as PinRecord | null,
     pinSession: null as PinEnvelope | null,
     biometric: null as BiometricRecord | null,
+    scopes: null as ScopeRecord | null,
     biometricGate: null as BiometricGate | null,
     pendingLogin: null as PendingLogin | null,
     opened: [] as string[],
@@ -454,6 +457,13 @@ export function memoryDeps(server?: FakeServer): ServiceDeps & {
     },
     device: { type: 2, name: 'chrome' },
     writesEnabled: () => Promise.resolve(stored.writes),
+    scopes: {
+      load: () => Promise.resolve(stored.scopes && structuredClone(stored.scopes)),
+      save: (record) => {
+        stored.scopes = structuredClone(record);
+        return Promise.resolve();
+      },
+    },
     generator: {
       loadOptions: () => Promise.resolve(stored.generatorOptions),
       saveOptions: (options) => {

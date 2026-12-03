@@ -730,7 +730,7 @@ export function createAutofill(deps: AutofillDeps) {
     const candidates = byOldPassword.length > 0 ? byOldPassword : byUsername;
 
     const host = page.url.hostname;
-    const prompt: SavePrompt =
+    const prompt: SavePrompt | null =
       candidates.length > 0
         ? {
             kind: 'update',
@@ -742,7 +742,8 @@ export function createAutofill(deps: AutofillDeps) {
               username: c.hit.subtitle,
             })),
           }
-        : { kind: 'save', host, username, suggestedName: host.replace(/^www\./, '') };
+        : newLoginPrompt(host, username, url);
+    if (!prompt) return null;
     for (const [tab, entry] of pending) if (now() - entry.at > SAVE_PROMPT_MS) pending.delete(tab);
     pending.set(tabId, {
       domain: page.domain,
@@ -753,6 +754,24 @@ export function createAutofill(deps: AutofillDeps) {
       at: now(),
     });
     return prompt;
+  }
+
+  /**
+   * Offer to save a new login, into a vault this profile shows (issue #13). Says where it goes
+   * when that isn't the user's own vault, and when the site's saved login is in a hidden vault.
+   * Nothing to offer when no shown vault can take new items.
+   */
+  function newLoginPrompt(host: string, username: string | null, url: string): SavePrompt | null {
+    if (!deps.service.defaultOwner()) return null;
+    const destination = deps.service.defaultOwnerLabel();
+    return {
+      kind: 'save',
+      host,
+      username,
+      suggestedName: host.replace(/^www\./, ''),
+      ...(destination ? { destination } : {}),
+      ...(deps.service.hasHiddenLoginsFor(url) ? { hiddenMatch: true } : {}),
+    };
   }
 
   /**

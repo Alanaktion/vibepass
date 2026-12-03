@@ -59,6 +59,16 @@ import type { CachedVault } from '../storage/vault-cache';
 import type { Account } from '../storage/account';
 import { PENDING_LOGIN_TTL_MS, type PendingLogin } from '../storage/pending-login';
 import {
+  PERSONAL_SCOPE,
+  isScopeId,
+  orgScope,
+  reconcileScopes,
+  isCipherInScope,
+  type ScopeId,
+  type ScopeRecord,
+} from '../vault/scope';
+import { matchScore } from '../vault/match';
+import {
   WEBAUTHN_CONNECTOR,
   duoAuthUrl,
   duoResultFrom,
@@ -103,6 +113,7 @@ import {
   type ItemOwner,
   type PasswordHistoryEntry,
   type SaveTarget,
+  type ScopeView,
   type TrashItem,
 } from '../vault/types';
 
@@ -155,6 +166,11 @@ export interface ServiceDeps {
   };
   /** Whether the user turned on editing (Phase 2 writes ship behind this setting). */
   writesEnabled(): Promise<boolean>;
+  /** Which vaults this browser profile shows (issue #13). */
+  scopes: {
+    load(): Promise<ScopeRecord | null>;
+    save(record: ScopeRecord): Promise<void>;
+  };
   /** Generator options and the encrypted history of generated passwords. */
   generator: {
     loadOptions(): Promise<StoredGeneratorOptions>;
@@ -1164,6 +1180,7 @@ export class VaultService {
     this.vault.lock();
     this.grants.revokeAll();
     this.search.clear();
+    this.indexed = null;
     this.session = null;
     await this.deps.session.clear();
     if (wasUnlocked) this.notify();
@@ -1341,9 +1358,143 @@ export class VaultService {
       for (const orgKey of decrypted.orgKeys.values()) orgKey.fill(0);
       return;
     }
+    const account = this.vault.currentAccount;
+    if (account) {
+      const record = await this.reconcileScopes(account.userId, decrypted.organizations);
+      if (this.vault.key !== key) {
+        for (const orgKey of decrypted.orgKeys.values()) orgKey.fill(0);
+        return;
+      }
+      this.vault.setScope(new Set(record.enabled));
+    }
     this.vault.unlock(key, decrypted);
-    this.search.replaceAll(decrypted.items, decrypted.notes, groups);
+    this.indexed = { notes: decrypted.notes, groups };
+    this.search.replaceAll(this.vault.items, decrypted.notes, groups);
     if (decrypted.skipped > 0) log.debug('items skipped', { count: decrypted.skipped });
+  }
+
+  /** Notes and equivalent domains from the last decrypt, to rebuild search when scopes change. */
+  private indexed: { notes: ReadonlyMap<string, string>; groups: unknown } | null = null;
+
+  /** The scope record for the vault as it is now; a new organization starts hidden. */
+  private async reconcileScopes(
+    userId: string,
+    organizations: readonly { id: string }[],
+  ): Promise<ScopeRecord> {
+    const current: ScopeId[] = [PERSONAL_SCOPE, ...organizations.map((o) => orgScope(o.id))];
+    const stored = await this.deps.scopes.load().catch(() => null);
+    const record = reconcileScopes(stored, userId, current);
+    if (record !== stored) await this.deps.scopes.save(record);
+    return record;
+  }
+
+  /** Which vaults this profile shows, with names, for Settings. */
+  async scopeView(): Promise<ScopeView> {
+    await this.ready;
+    const account = this.vault.currentAccount;
+    if (!account || !this.vault.isUnlocked) throw new CodedError('Vibepass is locked', 'locked');
+    const stored = await this.deps.scopes.load().catch(() => null);
+    const record = stored?.userId === account.userId ? stored : null;
+    const enabled = new Set<string>(record?.enabled ?? []);
+    const fresh = new Set<string>(record?.fresh ?? []);
+    const shown = (id: ScopeId) => (record ? enabled.has(id) : true);
+    return {
+      scopes: [
+        { id: PERSONAL_SCOPE, name: 'My vault', enabled: shown(PERSONAL_SCOPE), isNew: false },
+        ...this.vault.organizations.map((org) => {
+          const id = orgScope(org.id);
+          return { id, name: org.name, enabled: shown(id), isNew: fresh.has(id) };
+        }),
+      ],
+    };
+  }
+
+  /**
+   * Show only these vaults in this browser profile. At least one must stay on. Also clears the
+   * "new organization" notice, since the user has now seen the list.
+   */
+  async setScopes(enabled: readonly string[]): Promise<ScopeView> {
+    await this.ready;
+    const account = this.vault.currentAccount;
+    if (!account || !this.vault.isUnlocked) throw new CodedError('Vibepass is locked', 'locked');
+    const current: ScopeId[] = [
+      PERSONAL_SCOPE,
+      ...this.vault.organizations.map((o) => orgScope(o.id)),
+    ];
+    const wanted = new Set(enabled.filter(isScopeId));
+    if (!current.some((id) => wanted.has(id))) {
+      throw new Error('Keep at least one vault turned on');
+    }
+    const stored = await this.deps.scopes.load().catch(() => null);
+    const base = reconcileScopes(stored, account.userId, current);
+    // Scopes the vault doesn't have right now (an organization the user left) keep their choice.
+    const kept = base.enabled.filter((id) => !current.includes(id));
+    const record: ScopeRecord = {
+      ...base,
+      enabled: [...kept, ...current.filter((id) => wanted.has(id))],
+      fresh: [],
+    };
+    await this.deps.scopes.save(record);
+    this.applyScopes(new Set(record.enabled));
+    return this.scopeView();
+  }
+
+  /** Forget the "new organization" notice without changing what is shown. */
+  async dismissNewScopes(): Promise<void> {
+    await this.ready;
+    const stored = await this.deps.scopes.load().catch(() => null);
+    if (stored && stored.fresh.length > 0) await this.deps.scopes.save({ ...stored, fresh: [] });
+  }
+
+  private applyScopes(enabled: ReadonlySet<string>): void {
+    this.vault.setScope(enabled);
+    if (this.indexed) {
+      this.search.replaceAll(this.vault.items, this.indexed.notes, this.indexed.groups);
+    }
+    this.notify();
+  }
+
+  /**
+   * Where a new item goes when the user didn't choose: their own vault when it is shown,
+   * otherwise the first shown organization they can add to, in its first writable collection.
+   * Null when no shown vault can take new items. Never a hidden vault (issue #13).
+   */
+  defaultOwner(): ItemOwner | null {
+    if (this.personalShown()) return { organizationId: null, collectionIds: [] };
+    for (const target of this.saveTargets()) {
+      const collection = target.collections.find((c) => !c.readOnly);
+      if (collection) return { organizationId: target.id, collectionIds: [collection.id] };
+    }
+    return null;
+  }
+
+  /** Whether new items can go to the user's own vault (it is shown in this profile). */
+  personalShown(): boolean {
+    const enabled = this.vault.enabledScopes;
+    return !enabled || enabled.has(PERSONAL_SCOPE);
+  }
+
+  /** The name of where a new item goes by default, for the save banner; null for My vault. */
+  defaultOwnerLabel(): string | null {
+    const owner = this.defaultOwner();
+    if (!owner?.organizationId) return null;
+    const target = this.saveTargets().find((t) => t.id === owner.organizationId);
+    const collection = target?.collections.find((c) => c.id === owner.collectionIds[0]);
+    return target ? [target.name, collection?.name].filter(Boolean).join(' · ') : null;
+  }
+
+  /** Whether any login saved for this page is in a vault this profile hides. */
+  hasHiddenLoginsFor(url: string): boolean {
+    const enabled = this.vault.enabledScopes;
+    if (!enabled) return false;
+    const page = this.search.pageFor(url);
+    if (!page) return false;
+    return this.vault.allItems.some(
+      (item) =>
+        item.type === CipherType.Login &&
+        !isCipherInScope(item, enabled) &&
+        matchScore(item.uris, page) > 0,
+    );
   }
 
   private async startSession(userKey: SymmetricKey, token: TokenResponse | null): Promise<void> {
@@ -1588,7 +1739,9 @@ export class VaultService {
   /** Organizations the user can add items to, each with the collections they can see. */
   saveTargets(): SaveTarget[] {
     const targets: SaveTarget[] = [];
+    const enabled = this.vault.enabledScopes;
     for (const org of this.vault.organizations) {
+      if (enabled && !enabled.has(orgScope(org.id))) continue;
       const collections = this.vault.collections
         .filter((c) => c.organizationId === org.id)
         .map((c) => ({ id: c.id, name: c.name, readOnly: c.readOnly }));
@@ -1609,15 +1762,28 @@ export class VaultService {
       organizationId: base?.organizationId ?? null,
       collectionIds: base?.collectionIds ?? [],
     };
-    if (!owner) return current;
+    if (!owner) {
+      if (base) return current;
+      const fallback = this.defaultOwner();
+      if (!fallback) throw new Error('Turn on a vault you can save to in Settings');
+      return fallback;
+    }
     if (current.organizationId && owner.organizationId !== current.organizationId) {
       throw new Error('Items can’t be moved out of an organization');
     }
-    if (!owner.organizationId) return { organizationId: null, collectionIds: [] };
+    // Never save into a vault this profile hides (issue #13). An item that is already there
+    // can't be opened for editing anyway, since hidden items aren't returned by id.
+    const enabled = this.vault.enabledScopes;
+    const hidden = (scope: ScopeId) => enabled !== null && !enabled.has(scope);
+    if (!owner.organizationId) {
+      if (hidden(PERSONAL_SCOPE)) throw new Error('That vault is turned off in Settings');
+      return { organizationId: null, collectionIds: [] };
+    }
     const org = owner.organizationId;
     if (!this.vault.organizations.some((o) => o.id === org) || !this.vault.orgKeys.has(org)) {
       throw new Error('You’re no longer a member of that organization');
     }
+    if (hidden(orgScope(org))) throw new Error('That vault is turned off in Settings');
     const collectionIds = [...new Set(owner.collectionIds)];
     if (collectionIds.length === 0) throw new Error('Pick at least one collection');
     for (const id of collectionIds) {

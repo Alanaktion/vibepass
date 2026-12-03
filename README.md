@@ -87,6 +87,13 @@ autofill, and a calm item view. Nothing to migrate.
   add items to are offered). Picking an organization for one of your own items moves it there,
   after a confirmation; like Bitwarden, items can't move back out. An organization item's
   collections can be changed from the same place.
+- **Vaults in this browser:** Settings, Vault, "Vaults in this browser" turns My vault and each
+  organization on or off for this browser profile only, like 1Password's vault toggles. A
+  turned-off vault is hidden from search and never offered or filled on websites, and new items
+  save to a vault that is on. Handy for a work profile that should only see the Work
+  organization. A new organization starts off until you turn it on. Items still sync, and other
+  browsers and devices keep their own choice. It isn't a lock: anyone who unlocks Vibepass can
+  turn a vault back on.
 - **Generator:** the key button opens the password and passphrase generator. It remembers your
   options, and every password it makes is kept in an encrypted history, so a password used on a
   site but never saved isn't lost.
