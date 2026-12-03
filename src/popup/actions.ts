@@ -127,3 +127,23 @@ export async function fillItem(ctx: PopupContext, id: string, provider?: string)
     return false;
   }
 }
+
+/**
+ * Sign in with a "Sign in with" login: on its site, click the provider's button; elsewhere,
+ * open the site in a new tab and sign in there. Vibepass then fills the linked provider login
+ * on the provider's pages. Closes the popup when it starts.
+ */
+export async function signIn(ctx: PopupContext, id: string, provider?: string): Promise<boolean> {
+  try {
+    await sendMessage('autofill:sign-in', {
+      id,
+      ...(ctx.tab ? { tabId: ctx.tab.id } : {}),
+      ...(provider === undefined ? {} : { provider }),
+    });
+    window.close();
+    return true;
+  } catch (error) {
+    ctx.toast(errorMessage(error, 'Could not sign in'));
+    return false;
+  }
+}

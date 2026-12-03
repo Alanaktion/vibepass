@@ -67,6 +67,7 @@ src/
     autofill.ts  Fill on gesture (top page and frames), and the save/update banner's decisions
     payment-frames.ts Payment providers whose frames may get a card without asking
     passkeys.ts  Passkey sign-in and save: origin checks, picking, signing
+    sign-in-chain.ts "Sign in with" chains: open the site, click the provider, fill its login
     reprompt.ts  Master password re-prompt, asked once per open popup
     autolock.ts  Idle and system-lock auto-lock
     clipboard.ts Clears copied secrets after the timeout
@@ -157,7 +158,11 @@ These are not style preferences. A change that breaks one is a bug.
   matches it; a card or address only into visible https frames from the page's own site or a
   known payment provider (`src/background/payment-frames.ts`), others ask first; each frame
   gets only the values for its own fields. The inline menu and save banner stay top-frame
-  only. Re-prompt items
+  only. A "Sign in with" chain ([ADR 0007](docs/adr/0007-sign-in-with-providers.md)), started
+  by a gesture on a provider login, may fill its linked provider login without a new gesture:
+  only in that tab, on the provider's https domains, within 5 minutes, once per page and three
+  pages per chain, never a re-prompt item; it submits only with the off-by-default
+  `signInWithAutoSubmit` setting (`src/background/sign-in-chain.ts`). Re-prompt items
   need the master password again, once per open popup: the worker keeps the grant in memory for
   that popup's port only (`src/background/reprompt.ts`) and drops it on close or lock. Content
   scripts can never hold one.

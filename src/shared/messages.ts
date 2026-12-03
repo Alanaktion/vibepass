@@ -374,6 +374,13 @@ export interface MessageMap {
     /** `offer`: send submitted logins at all (unlocked, with editing and saving turned on). */
     response: { prompt: SavePrompt | null; offer: boolean };
   };
+  /**
+   * Sign in with a "Sign in with" login: on its site in this tab, or in a new tab on its site.
+   */
+  'autofill:sign-in': {
+    request: { tabId?: number; id: string; provider?: string };
+    response: { opened: boolean; provider: string };
+  };
   /** The user clicked a "Sign in with" provider's button on a page (a trusted click). */
   'autofill:provider-click': { request: { provider: string }; response: undefined };
   'autofill:save-answer': { request: SaveAnswer; response: { message: string } };
@@ -479,6 +486,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'autofill:submitted',
   'autofill:pending-prompt',
   'autofill:provider-click',
+  'autofill:sign-in',
   'autofill:save-answer',
   'autofill:generate',
   'passkey:available',
@@ -587,6 +595,8 @@ export type ContentRequest =
        * where it was.
        */
       onlyEmpty?: boolean;
+      /** Submit the form after filling: a "Sign in with" chain, with auto-submit turned on. */
+      submit?: boolean;
     }
   | {
       source: 'vibepass';
@@ -595,6 +605,8 @@ export type ContentRequest =
       origin: string;
       /** Providers in the item's order; the first one the page has a button for is clicked. */
       providers: string[];
+      /** Keep looking this many milliseconds while the page renders (a page Vibepass opened). */
+      wait?: number;
     };
 
 export interface PageInfo {

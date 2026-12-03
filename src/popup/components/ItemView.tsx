@@ -15,7 +15,7 @@ import { sendMessage } from '../../shared/messaging';
 import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
 import type { CipherDetail, DetailField, FolderSummary } from '../../vault/types';
-import { fillItem, pw } from '../actions';
+import { fillItem, pw, signIn } from '../actions';
 import { usePopup, type PopupContext } from '../context';
 import {
   canFillItem,
@@ -108,13 +108,14 @@ export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
             }}
           />
         )}
-        {item && canFill && !item.deletedDate && (
+        {item && (canFill || item.providerOnly) && !item.deletedDate && (
           <button
             type="button"
             class="fill"
             title={item.providerOnly ? `Sign in with ${item.signInWith[0]?.name ?? ''}` : undefined}
             onClick={() => {
-              void fillItem(ctx, item.id);
+              if (item.providerOnly) void signIn(ctx, item.id);
+              else void fillItem(ctx, item.id);
             }}
           >
             {item.providerOnly ? 'Sign in' : 'Fill'}
@@ -372,7 +373,7 @@ function SignInWith({
   ctx: PopupContext;
   onOpen?: ((id: string) => void) | undefined;
 }) {
-  const canClick = Boolean(ctx.tab?.url) && !item.deletedDate;
+  const canClick = !item.deletedDate;
   return (
     <section class="fields sign-in-with">
       <h2>Sign in with</h2>
@@ -398,13 +399,13 @@ function SignInWith({
               <span class="muted">Any {entry.name} account</span>
             )}
           </span>
-          {canClick && (
+          {canClick && entry.canSignIn && (
             <span class="actions">
               <button
                 type="button"
                 class="ghost"
                 onClick={() => {
-                  void fillItem(ctx, item.id, entry.provider);
+                  void signIn(ctx, item.id, entry.provider);
                 }}
               >
                 Sign in with {entry.name}

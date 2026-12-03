@@ -149,6 +149,12 @@ const autofill = createAutofill({
   service,
   settings,
   copy: (text) => clipboard.copy(text),
+  // "Sign in with" from the popup when the tab isn't on the item's site.
+  openTab: async (url) => {
+    const tab = await browser.tabs.create({ url, active: true });
+    if (tab.id === undefined) throw new Error('Could not open a tab');
+    return tab.id;
+  },
   tabs: {
     send: (tabId, message, frameId = 0) => browser.tabs.sendMessage(tabId, message, { frameId }),
     inject: async (tabId) => {

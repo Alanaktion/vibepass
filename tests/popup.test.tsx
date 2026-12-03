@@ -740,15 +740,19 @@ describe('popup', () => {
                 name: 'GitHub',
                 linked: { id: 'gh1', name: 'GitHub', subtitle: 'octo' },
                 linkMissing: false,
+                canSignIn: true,
               },
-              { provider: 'google', name: 'Google', linked: null, linkMissing: true },
+              {
+                provider: 'google',
+                name: 'Google',
+                linked: null,
+                linkMissing: true,
+                canSignIn: true,
+              },
             ],
           },
         }),
-        'autofill:fill': () => ({
-          ok: true,
-          data: { filled: [], copiedTotp: false, provider: 'google' },
-        }),
+        'autofill:sign-in': () => ({ ok: true, data: { opened: false, provider: 'google' } }),
       });
       render(<App />);
       fireEvent.click(await screen.findByText('Example Login'));
@@ -757,7 +761,7 @@ describe('popup', () => {
       expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
       await waitFor(() => {
-        expect(calls.find((c) => c.type === 'autofill:fill')?.payload).toMatchObject({
+        expect(calls.find((c) => c.type === 'autofill:sign-in')?.payload).toMatchObject({
           id: 'a',
           provider: 'google',
         });

@@ -169,6 +169,8 @@ export interface SignInWithView {
   linked: { id: string; name: string; subtitle: string | null } | null;
   /** The item names a provider login the vault no longer has (deleted, or not shared). */
   linkMissing: boolean;
+  /** Vibepass knows how to find this provider's button (a built-in, not save-only, provider). */
+  canSignIn: boolean;
 }
 
 /** A custom field as the editor sees it. Linked fields keep their target and have no value. */

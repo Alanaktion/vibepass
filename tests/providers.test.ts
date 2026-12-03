@@ -199,8 +199,9 @@ describe('Sign in with logins', () => {
         name: 'GitHub',
         linked: { id: githubId, name: 'GitHub', subtitle: 'alice' },
         linkMissing: false,
+        canSignIn: true,
       },
-      { provider: 'google', name: 'Google', linked: null, linkMissing: false },
+      { provider: 'google', name: 'Google', linked: null, linkMissing: false, canSignIn: true },
     ]);
     // Not repeated as custom fields.
     expect(detail.sections.some((s) => s.title === 'Custom fields')).toBe(false);
@@ -408,5 +409,193 @@ describe('provider click detection', () => {
     const gh = document.getElementById('gh')!;
     expect(providerOfClick([inner, gh, document.body])).toBe('github');
     expect(providerOfClick([document.getElementById('plain')!, document.body])).toBeNull();
+  });
+});
+
+describe('Sign in with chains', () => {
+  async function chain(
+    options: { autoSubmit?: boolean; linked?: boolean; reprompt?: boolean } = {},
+  ) {
+    let clock = 5_000_000;
+    let pageUrl = 'https://example.org/';
+    let clickAnswer: string | null = 'github';
+    const vault = new VaultState();
+    const search = createSearchIndex();
+    const { service } = createTestService(vault, search, fakeServer(fixture));
+    await service.login(LOGIN);
+    const github = newDraft(CipherType.Login);
+    github.name = 'GitHub';
+    github.reprompt = options.reprompt ?? false;
+    github.login = {
+      username: 'alice',
+      password: 'gh-secret',
+      totp: '',
+      uris: [{ uri: 'https://github.com', match: null }],
+    };
+    const githubId = await service.saveItem({ id: null, draft: github });
+    const netlify = newDraft(CipherType.Login);
+    netlify.name = 'Netlify';
+    netlify.login = {
+      username: 'alice@example.com',
+      password: '',
+      totp: '',
+      uris: [{ uri: 'https://app.netlify.com/login', match: null }],
+    };
+    const value = options.linked === false ? 'github' : `github:${githubId}`;
+    netlify.fields = [{ name: SIGN_IN_WITH_FIELD, value, type: FieldType.Text, linkedId: null }];
+    const netlifyId = await service.saveItem({ id: null, draft: netlify });
+
+    const sent: { tabId: number; message: ContentRequest }[] = [];
+    const tabs = {
+      send: vi.fn((tabId: number, message: ContentRequest) => {
+        sent.push({ tabId, message });
+        if (message.type === 'content:inspect') {
+          return Promise.resolve({
+            url: pageUrl,
+            focused: true,
+            fields: { username: true, password: true, totp: false, card: false, identity: false },
+          });
+        }
+        if (message.type === 'content:click-provider') {
+          return Promise.resolve({ provider: clickAnswer });
+        }
+        return Promise.resolve({ filled: ['username', 'password'] });
+      }),
+      inject: vi.fn(() => Promise.resolve()),
+    };
+    const openTab = vi.fn(() => Promise.resolve(42));
+    const settings = { ...DEFAULT_SETTINGS, signInWithAutoSubmit: options.autoSubmit ?? false };
+    const autofill = createAutofill({
+      vault,
+      search,
+      service,
+      tabs,
+      openTab,
+      copy: vi.fn(() => Promise.resolve()),
+      settings: () => Promise.resolve(settings),
+      now: () => clock,
+    });
+    const load = async (tabId: number, url: string, loginForms = 1) => {
+      pageUrl = url;
+      await autofill.chainPageLoaded(tabId, url, loginForms);
+    };
+    const fills = () => sent.filter((s) => s.message.type === 'content:fill');
+    return {
+      autofill,
+      openTab,
+      sent,
+      fills,
+      load,
+      netlifyId,
+      githubId,
+      setPage: (url: string) => {
+        pageUrl = url;
+      },
+      setClick: (answer: string | null) => {
+        clickAnswer = answer;
+      },
+      later: (ms: number) => {
+        clock += ms;
+      },
+    };
+  }
+
+  it('opens the site, clicks the provider, fills the linked login, and ends on return', async () => {
+    const c = await chain();
+    c.setPage('https://example.org/');
+    expect(await c.autofill.signIn({ tabId: 7, id: c.netlifyId })).toEqual({
+      opened: true,
+      provider: 'github',
+    });
+    expect(c.openTab).toHaveBeenCalledWith('https://app.netlify.com/login');
+    expect(c.autofill.hasChain(42)).toBe(true);
+
+    await c.load(42, 'https://app.netlify.com/login', 0);
+    expect(c.sent.find((s) => s.message.type === 'content:click-provider')).toMatchObject({
+      tabId: 42,
+      message: { origin: 'https://app.netlify.com', providers: ['github'], wait: 5000 },
+    });
+
+    await c.load(42, 'https://github.com/login?return_to=oauth');
+    expect(c.fills()).toHaveLength(1);
+    expect(c.fills()[0]).toMatchObject({
+      tabId: 42,
+      message: { origin: 'https://github.com', username: 'alice', password: 'gh-secret' },
+    });
+    expect(c.fills()[0]?.message).not.toHaveProperty('submit');
+    // The same page again (a reload) isn't filled twice.
+    await c.load(42, 'https://github.com/login?return_to=oauth');
+    expect(c.fills()).toHaveLength(1);
+
+    await c.load(42, 'https://app.netlify.com/teams', 0);
+    expect(c.autofill.hasChain(42)).toBe(false);
+  });
+
+  it('submits only with auto-submit on', async () => {
+    const c = await chain({ autoSubmit: true });
+    await c.autofill.signIn({ id: c.netlifyId });
+    await c.load(42, 'https://app.netlify.com/login', 0);
+    await c.load(42, 'https://github.com/login');
+    expect(c.fills()[0]?.message).toMatchObject({ submit: true });
+  });
+
+  it('follows a click on the site itself, in that tab', async () => {
+    const c = await chain();
+    c.setPage('https://app.netlify.com/login');
+    expect(await c.autofill.signIn({ tabId: 7, id: c.netlifyId })).toEqual({
+      opened: false,
+      provider: 'github',
+    });
+    expect(c.openTab).not.toHaveBeenCalled();
+    await c.load(7, 'https://github.com/login');
+    expect(c.fills()).toHaveLength(1);
+    // Other tabs never fill.
+    await c.load(8, 'https://github.com/login');
+    expect(c.fills()).toHaveLength(1);
+  });
+
+  it('keeps going when the user has to click the button, and stops at the chooser', async () => {
+    const c = await chain();
+    c.setClick(null);
+    await c.autofill.signIn({ id: c.netlifyId });
+    await c.load(42, 'https://app.netlify.com/login', 0);
+    expect(c.autofill.hasChain(42)).toBe(true);
+    // An account chooser: no login form, nothing to fill.
+    await c.load(42, 'https://github.com/login/oauth/select_account', 0);
+    expect(c.fills()).toHaveLength(0);
+    await c.load(42, 'https://github.com/login');
+    expect(c.fills()).toHaveLength(1);
+  });
+
+  it('never fills off the provider’s https pages, a generic link, or a re-prompt login', async () => {
+    const c = await chain();
+    await c.autofill.signIn({ id: c.netlifyId });
+    await c.load(42, 'https://evil.example/login');
+    await c.load(42, 'http://github.com/login');
+    expect(c.fills()).toHaveLength(0);
+
+    const generic = await chain({ linked: false });
+    await generic.autofill.signIn({ id: generic.netlifyId });
+    await generic.load(42, 'https://github.com/login');
+    expect(generic.fills()).toHaveLength(0);
+
+    const guarded = await chain({ reprompt: true });
+    await guarded.autofill.signIn({ id: guarded.netlifyId });
+    await guarded.load(42, 'https://github.com/login');
+    expect(guarded.fills()).toHaveLength(0);
+  });
+
+  it('expires, and fills at most three provider pages', async () => {
+    const c = await chain();
+    await c.autofill.signIn({ id: c.netlifyId });
+    for (const step of ['a', 'b', 'c', 'd']) await c.load(42, `https://github.com/${step}`);
+    expect(c.fills()).toHaveLength(3);
+
+    const late = await chain();
+    await late.autofill.signIn({ id: late.netlifyId });
+    late.later(6 * 60_000);
+    await late.load(42, 'https://github.com/login');
+    expect(late.fills()).toHaveLength(0);
+    expect(late.autofill.hasChain(42)).toBe(false);
   });
 });

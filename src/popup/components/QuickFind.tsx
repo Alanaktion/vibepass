@@ -6,7 +6,7 @@ import type { ListView } from '../../storage/list-view';
 import type { NewItemType } from '../../vault/draft';
 import { displayHost } from '../../vault/uri';
 import { CipherType, type ListSortKey, type SearchHit } from '../../vault/types';
-import { copyField, fillItem } from '../actions';
+import { copyField, fillItem, signIn } from '../actions';
 import { usePopup } from '../context';
 import { canFillItem, hasMod, iconUrl, modLabel } from '../lib';
 import { ItemIcon } from './Dialogs';
@@ -96,10 +96,17 @@ export function QuickFind({
 
   const current = results[selected];
 
-  const canFill = (item: SearchHit) => canFillItem(item.type, tab, pageForms);
+  // A "Sign in with" login can always sign in: it opens its site when the tab is elsewhere.
+  const canFill = (item: SearchHit) =>
+    item.providerOnly === true || canFillItem(item.type, tab, pageForms);
+
+  function fill(item: SearchHit) {
+    if (item.providerOnly) void signIn(ctx, item.id);
+    else void fillItem(ctx, item.id);
+  }
 
   function primary(item: SearchHit) {
-    if (canFill(item)) void fillItem(ctx, item.id);
+    if (canFill(item)) fill(item);
     else onOpen(item.id);
   }
 
@@ -247,10 +254,10 @@ export function QuickFind({
                     class="fill"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void fillItem(ctx, item.id);
+                      fill(item);
                     }}
                   >
-                    Fill
+                    {item.providerOnly ? 'Sign in' : 'Fill'}
                   </button>
                 )}
               </li>

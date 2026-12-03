@@ -9,7 +9,13 @@ import {
 import { IDENTITY_FIELDS } from './draft';
 import { canEncrypt } from './encrypt';
 import type { StoredPasskey } from './passkey';
-import { isSignInWithField, providerLinks, providerName, type ProviderLink } from './providers';
+import {
+  isSignInWithField,
+  providerBySlug,
+  providerLinks,
+  providerName,
+  type ProviderLink,
+} from './providers';
 import {
   CipherType,
   type AttachmentSummary,
@@ -518,11 +524,13 @@ export function toDetail(
   const links = item.login ? providerLinks(item.fields) : [];
   const signInWith = links.map((link): SignInWithView => {
     const linked = link.linkedId ? (names.summary?.(link.linkedId) ?? null) : null;
+    const known = providerBySlug(link.provider);
     return {
       provider: link.provider,
       name: providerName(link.provider),
       linked: linked ? { id: linked.id, name: linked.name, subtitle: linked.subtitle } : null,
       linkMissing: link.linkedId !== null && !linked,
+      canSignIn: known !== null && !known.saveOnly,
     };
   });
 

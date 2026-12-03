@@ -12,7 +12,7 @@
  * a known payment provider gets the values for its own fields only, and a frame from any other
  * site asks in the popup first.
  */
-import { CodedError } from '../shared/errors';
+import { CodedError, isCodedError } from '../shared/errors';
 import type {
   CardFieldKey,
   CardFill,
@@ -47,6 +47,7 @@ import {
   toSlug,
 } from '../vault/providers';
 import { FieldType } from '../vault/types';
+import { createSignInChains } from './sign-in-chain';
 
 export interface TabsApi {
   /** Message a frame's content script: the top frame unless a frame id is given. */
@@ -63,6 +64,8 @@ export interface AutofillDeps {
   settings(): Promise<Settings>;
   copy(text: string): Promise<void>;
   now?: () => number;
+  /** Open a site in a new active tab, for "Sign in with" chains; resolves to the tab id. */
+  openTab?: (url: string) => Promise<number>;
 }
 
 /**
@@ -142,6 +145,7 @@ export function createAutofill(deps: AutofillDeps) {
     recent.delete(tabId);
     pending.delete(tabId);
     providerClicks.delete(tabId);
+    chains.tabClosed(tabId);
   }
 
   /** Ask every registered frame of the tab what it holds. Gone frames are forgotten. */
@@ -366,7 +370,12 @@ export function createAutofill(deps: AutofillDeps) {
     return saved || (found[0] ?? topTarget);
   }
 
-  async function fill(request: FillRequest): Promise<FillResult> {
+  function fill(request: FillRequest): Promise<FillResult> {
+    return fillLogin(request, false);
+  }
+
+  /** `submit`: a "Sign in with" chain on the provider's page, with auto-submit turned on. */
+  async function fillLogin(request: FillRequest, submit: boolean): Promise<FillResult> {
     const summary = deps.vault.summary(request.id);
     if (!summary) throw new CodedError('Vibepass is locked', 'locked');
     if (summary.type === CipherType.Card || summary.type === CipherType.Identity) {
@@ -417,6 +426,7 @@ export function createAutofill(deps: AutofillDeps) {
           username: item.login?.username ?? null,
           password: item.login?.password ?? null,
           totp: totp?.code ?? null,
+          ...(submit ? { submit: true } : {}),
         },
         target.frameId,
       ),
@@ -466,7 +476,62 @@ export function createAutofill(deps: AutofillDeps) {
     }
     for (const [tab, entry] of recent) if (now() - entry.at > RECENT_FILL_MS) recent.delete(tab);
     recent.set(request.tabId, { id: request.id, at: now() });
+    chains.clicked(request.tabId, request.id, clicked, origin);
     return { filled: [], copiedTotp: false, provider: clicked };
+  }
+
+  const chains = createSignInChains({
+    vault: deps.vault,
+    settings: () => deps.settings(),
+    now,
+    openTab: (url) => {
+      if (!deps.openTab) return Promise.reject(new Error('Vibepass can’t open tabs here'));
+      return deps.openTab(url);
+    },
+    clickProvider: async (tabId, origin, providers, wait) => {
+      const answer = await deps.tabs.send(tabId, {
+        source: 'vibepass',
+        type: 'content:click-provider',
+        origin,
+        providers,
+        wait,
+      });
+      const clicked =
+        typeof answer === 'object' && answer !== null && 'provider' in answer
+          ? answer.provider
+          : null;
+      return typeof clicked === 'string' ? clicked : null;
+    },
+    fill: ({ tabId, id, submit }) => fillLogin({ tabId, id }, submit),
+  });
+
+  /**
+   * Sign in with a "Sign in with" login from the popup: on its site, click the provider's
+   * button; anywhere else, open the site in a new tab and do it there (a chain either way).
+   */
+  async function signIn(request: {
+    tabId?: number | undefined;
+    id: string;
+    provider?: string | undefined;
+  }): Promise<{ opened: boolean; provider: string }> {
+    if (request.tabId !== undefined) {
+      try {
+        const result = await fill({
+          tabId: request.tabId,
+          id: request.id,
+          provider: request.provider,
+        });
+        return { opened: false, provider: result.provider ?? request.provider ?? '' };
+      } catch (error) {
+        // Another site, or a page Vibepass can't reach: open the item's site instead.
+        const elsewhere =
+          isCodedError(error, 'fill-mismatch') ||
+          (error instanceof Error && /^Vibepass (can’t fill|only fills)/.test(error.message));
+        if (!elsewhere) throw error;
+      }
+    }
+    const provider = await chains.open(request.id, request.provider);
+    return { opened: true, provider };
   }
 
   /**
@@ -609,6 +674,7 @@ export function createAutofill(deps: AutofillDeps) {
   function clearPending(): void {
     pending.clear();
     providerClicks.clear();
+    chains.clear();
   }
 
   function pendingFor(tabId: number, url: string): Pending | null {
@@ -879,6 +945,10 @@ export function createAutofill(deps: AutofillDeps) {
     submitted,
     pendingPrompt,
     providerClicked,
+    signIn,
+    /** A top page loaded: moves a "Sign in with" chain in that tab along. */
+    chainPageLoaded: chains.pageLoaded,
+    hasChain: chains.has,
     offersToSave,
     answer,
     clearPending,

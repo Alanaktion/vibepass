@@ -92,6 +92,14 @@ export function AutofillSettings({ settings, save }: Props) {
             save({ autoCopyTotp: on });
           }}
         />
+        <Toggle
+          label="Submit “Sign in with” logins"
+          description="When you sign in with GitHub, Google, or another provider from Vibepass, submit the provider’s login form after filling it. Only for sign-ins you start in Vibepass."
+          checked={settings.signInWithAutoSubmit}
+          onChange={(on) => {
+            save({ signInWithAutoSubmit: on });
+          }}
+        />
       </SettingsGroup>
 
       <SettingsGroup title="Saving">
