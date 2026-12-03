@@ -1,3 +1,5 @@
+import type { ProviderLink } from './providers';
+
 /**
  * Decrypted, UI-facing view models. These live only in background memory and are cleared on lock.
  * Server wire types live in src/api/types.ts.
@@ -57,6 +59,10 @@ export interface CipherSummary {
   revisionDate?: string;
   /** When the item was created (ISO 8601). */
   creationDate?: string;
+  /** "Sign in with" providers on a login (src/vault/providers.ts). Absent when there are none. */
+  providers?: ProviderLink[];
+  /** A login with providers and no password: filling it clicks the provider's button. */
+  providerOnly?: boolean;
 }
 
 /** What the vault list is sorted by. */
@@ -148,6 +154,21 @@ export interface CipherDetail {
   canEdit: boolean;
   /** Set when the item is in the trash. */
   deletedDate: string | null;
+  /** "Sign in with" providers, with the linked provider login when it is in the vault. */
+  signInWith: SignInWithView[];
+  /** Providers and no password: the item's main action signs in with the first provider. */
+  providerOnly: boolean;
+}
+
+/** One "Sign in with" provider in the item view. */
+export interface SignInWithView {
+  provider: string;
+  /** Display name, "GitHub". */
+  name: string;
+  /** The linked provider login, when the item names one and the vault still has it. */
+  linked: { id: string; name: string; subtitle: string | null } | null;
+  /** The item names a provider login the vault no longer has (deleted, or not shared). */
+  linkMissing: boolean;
 }
 
 /** A custom field as the editor sees it. Linked fields keep their target and have no value. */

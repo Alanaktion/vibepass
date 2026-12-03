@@ -37,6 +37,7 @@ import type { VaultState } from '../vault/state';
 import type { CipherSummary } from '../vault/types';
 import type { VaultService } from './service';
 import { isPaymentProvider } from './payment-frames';
+import { providerName } from '../vault/providers';
 
 export interface TabsApi {
   /** Message a frame's content script: the top frame unless a frame id is given. */
@@ -73,6 +74,8 @@ export interface FillRequest {
   masterPassword?: string | undefined;
   /** The popup's session, which may already have passed the re-prompt. */
   session?: string | undefined;
+  /** Sign in with this provider instead of filling (a "Sign in with" login). */
+  provider?: string | undefined;
 }
 
 /** What the inline menu offers with these settings, or null when it is off. */
@@ -84,6 +87,13 @@ export function menuOffer(settings: Settings): InlineMenuOffer | null {
     identities: settings.inlineMenuIdentities,
   };
   return offer.logins || offer.cards || offer.identities ? offer : null;
+}
+
+/** The inline menu's second line for a "Sign in with" login: "Sign in with GitHub · alice". */
+function signInLabel(hit: CipherSummary): string {
+  const first = hit.providers?.[0];
+  const label = first ? `Sign in with ${providerName(first.provider)}` : 'Sign in';
+  return hit.subtitle ? `${label} · ${hit.subtitle}` : label;
 }
 
 export function createAutofill(deps: AutofillDeps) {
@@ -370,6 +380,10 @@ export function createAutofill(deps: AutofillDeps) {
       }
     }
 
+    if (request.provider !== undefined || summary.providerOnly) {
+      return signInWith(request, summary, page.url.origin);
+    }
+
     const { item, totp } = await deps.service.fillData(request.id, {
       masterPassword: request.masterPassword,
       session: request.session,
@@ -402,6 +416,41 @@ export function createAutofill(deps: AutofillDeps) {
   }
 
   /**
+   * A "Sign in with" login: click the provider's button on the page instead of filling. Nothing
+   * secret leaves the worker (the provider's slug only), so this asks for no re-prompt. Phase 3
+   * of issue #11 continues the chain on the provider's site.
+   */
+  async function signInWith(
+    request: FillRequest,
+    summary: CipherSummary,
+    origin: string,
+  ): Promise<FillResult> {
+    const links = summary.providers ?? [];
+    const slugs =
+      request.provider === undefined
+        ? links.map((l) => l.provider)
+        : links.filter((l) => l.provider === request.provider).map((l) => l.provider);
+    if (slugs.length === 0) throw new Error(`“${summary.name}” doesn’t sign in with that provider`);
+    const answer = await deps.tabs.send(request.tabId, {
+      source: 'vibepass',
+      type: 'content:click-provider',
+      origin,
+      providers: slugs,
+    });
+    const clicked =
+      typeof answer === 'object' && answer !== null && 'provider' in answer
+        ? answer.provider
+        : null;
+    if (typeof clicked !== 'string') {
+      const names = slugs.map(providerName).join(' or ');
+      throw new Error(`Couldn’t find the Sign in with ${names} button. Click it on the page.`);
+    }
+    for (const [tab, entry] of recent) if (now() - entry.at > RECENT_FILL_MS) recent.delete(tab);
+    recent.set(request.tabId, { id: request.id, at: now() });
+    return { filled: [], copiedTotp: false, provider: clicked };
+  }
+
+  /**
    * The fill shortcut: fill the best match for the tab. Returns false when the user needs the
    * popup instead (locked, no match, several equally good matches, or a re-prompt item).
    */
@@ -424,7 +473,7 @@ export function createAutofill(deps: AutofillDeps) {
       ? loginsFor(tabId, url).map(({ hit, recent: isRecent }) => ({
           id: hit.id,
           name: hit.name,
-          username: hit.subtitle,
+          username: hit.providerOnly ? signInLabel(hit) : hit.subtitle,
           reprompt: hit.reprompt,
           recent: isRecent,
         }))
@@ -560,8 +609,17 @@ export function createAutofill(deps: AutofillDeps) {
     if (page.url.protocol !== 'https:' && page.url.protocol !== 'http:') return null;
     const username = login.username?.trim() ?? null;
 
+    const matches = loginsFor(tabId, url).map(({ hit }) => hit);
+    // A "Sign in with" login for this account: the user signs in through the provider, so a
+    // password typed here isn't one to save onto it (issue #11).
+    if (
+      matches.some((hit) => hit.providerOnly && (!username || (hit.subtitle ?? '') === username))
+    ) {
+      return null;
+    }
     const saved = [];
-    for (const { hit } of loginsFor(tabId, url)) {
+    for (const hit of matches) {
+      if (hit.providerOnly) continue;
       saved.push({ hit, ...(await deps.service.credentials(hit.id)) });
     }
     // Already saved as is: nothing to ask.

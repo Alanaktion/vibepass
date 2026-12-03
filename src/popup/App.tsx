@@ -172,7 +172,7 @@ export function App() {
     case 'unlocked':
       switch (view.kind) {
         case 'item':
-          screen = <ItemView id={view.id} onBack={back} onEdit={edit} />;
+          screen = <ItemView id={view.id} onBack={back} onEdit={edit} onOpen={open} />;
           break;
         case 'edit':
           screen = (

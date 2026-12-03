@@ -74,7 +74,7 @@ export function pw(answer: RepromptAnswer | undefined): RepromptFields {
  * Fill an item into the tab the popup opened over, then close the popup. Asks before filling
  * an item that isn't saved for the page, and for the master password on re-prompt items.
  */
-export async function fillItem(ctx: PopupContext, id: string): Promise<boolean> {
+export async function fillItem(ctx: PopupContext, id: string, provider?: string): Promise<boolean> {
   const tab = ctx.tab;
   if (!tab) {
     ctx.toast('Open a web page to fill');
@@ -89,6 +89,7 @@ export async function fillItem(ctx: PopupContext, id: string): Promise<boolean> 
         id,
         ...(confirmedOrigin === undefined ? {} : { confirmedOrigin }),
         ...(confirmedFrames === undefined ? {} : { confirmedFrames }),
+        ...(provider === undefined ? {} : { provider }),
         ...pw(masterPassword),
       }),
     );

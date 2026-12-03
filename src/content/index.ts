@@ -42,6 +42,7 @@ import {
 import { startFrame } from './frame';
 import { listenForWebAuthnResult } from './two-factor';
 import { InlineMenu, type MenuRow } from './menu';
+import { clickProviderButton } from './providers';
 
 export function countLoginForms(root: ParentNode = document): number {
   return root.querySelectorAll('input[type="password"]').length;
@@ -535,6 +536,14 @@ export function startSaveBanner(): void {
     .catch(() => undefined);
 }
 
+/** A "Sign in with" login: click the provider's button on the page the worker matched. */
+function clickProvider(request: Extract<ContentRequest, { type: 'content:click-provider' }>): {
+  provider: string | null;
+} {
+  if (location.origin !== request.origin) throw new Error('The page changed before filling');
+  return { provider: clickProviderButton(request.providers) };
+}
+
 function handle(message: unknown): Promise<unknown> | undefined {
   if (!isContentRequest(message)) return undefined;
   return Promise.resolve().then(() =>
@@ -542,7 +551,9 @@ function handle(message: unknown): Promise<unknown> | undefined {
       ? inspectPage()
       : message.type === 'content:fill-form'
         ? fillFormPage(message)
-        : fillPage(message),
+        : message.type === 'content:click-provider'
+          ? clickProvider(message)
+          : fillPage(message),
   );
 }
 

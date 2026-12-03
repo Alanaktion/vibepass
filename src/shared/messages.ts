@@ -125,6 +125,8 @@ export interface FillResult {
   filled: string[];
   /** The one-time password was copied because the page had no field for it. */
   copiedTotp: boolean;
+  /** A "Sign in with" login: the provider whose button was clicked instead of filling. */
+  provider?: string;
 }
 
 /** One row of the inline menu. Names and usernames only, never secrets. */
@@ -330,6 +332,8 @@ export interface MessageMap {
       confirmedOrigin?: string;
       /** Frames from other sites the user agreed may get this card or identity. */
       confirmedFrames?: string[];
+      /** Sign in with this provider (a "Sign in with" login) instead of filling. */
+      provider?: string;
     } & RepromptFields;
     response: FillResult;
   };
@@ -562,6 +566,14 @@ export type ContentRequest =
        * where it was.
        */
       onlyEmpty?: boolean;
+    }
+  | {
+      source: 'vibepass';
+      type: 'content:click-provider';
+      /** The origin the worker matched the item against; the content script refuses others. */
+      origin: string;
+      /** Providers in the item's order; the first one the page has a button for is clicked. */
+      providers: string[];
     };
 
 export interface PageInfo {
@@ -598,7 +610,8 @@ export function isContentRequest(value: unknown): value is ContentRequest {
     candidate?.source === 'vibepass' &&
     (candidate.type === 'content:inspect' ||
       candidate.type === 'content:fill' ||
-      candidate.type === 'content:fill-form')
+      candidate.type === 'content:fill-form' ||
+      candidate.type === 'content:click-provider')
   );
 }
 

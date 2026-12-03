@@ -123,6 +123,16 @@ autofill, and a calm item view. Nothing to migrate.
   "Use passkeys saved in Vibepass" in Settings, Autofill turns this off. Not yet: passkeys in the inline
   menu (sites that only offer them as autofill suggestions), cross-origin iframes, and items
   with master password re-prompt.
+- **Sign in with GitHub, Google, and others:** for a site you sign in to through another
+  account, add the provider under "Sign in with" in the login's editor, and optionally pick the
+  provider login to use (a login saved for github.com, say). On the site, Fill (or Enter, or the
+  inline menu) clicks the site's "Continue with GitHub" button instead of typing a password; if
+  Vibepass can't find the button, it says so and you click it yourself. Each provider is saved as
+  an ordinary text custom field named `Sign in with`, value `github` or `github:<item id>`, so
+  the item syncs and opens as usual in Bitwarden's own apps. Vibepass doesn't offer to save a
+  password onto these logins. Known providers: GitHub, Google, Apple, Microsoft, Facebook,
+  Slack, Discord, X, Amazon, and Okta (remembered, never clicked); any other name is kept as
+  typed.
 - **Finding login fields:** Vibepass uses Bitwarden's field-detection keywords and its curated
   [Map the Web](https://github.com/bitwarden/map-the-web) list of sites whose markup hides
   their login fields, plus our own patches in the same format (`src/content/site-rules.json`).

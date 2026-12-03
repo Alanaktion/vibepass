@@ -9,6 +9,7 @@ import {
 import { IDENTITY_FIELDS } from './draft';
 import { canEncrypt } from './encrypt';
 import type { StoredPasskey } from './passkey';
+import { isSignInWithField, providerLinks, providerName, type ProviderLink } from './providers';
 import {
   CipherType,
   type AttachmentSummary,
@@ -21,6 +22,7 @@ import {
   type LoginUri,
   FieldType,
   type OrganizationSummary,
+  type SignInWithView,
   type TrashItem,
 } from './types';
 
@@ -203,6 +205,19 @@ async function decryptPasskeys(cipher: CipherResponse, maybe: Decryptor): Promis
   return out;
 }
 
+/** "Sign in with" links: only fields with that name are decrypted for the summary. */
+async function decryptProviders(cipher: CipherResponse, maybe: Decryptor): Promise<ProviderLink[]> {
+  const fields: { name: string; value: string | null; type: number }[] = [];
+  for (const field of cipher.fields ?? []) {
+    if (field.type !== FieldType.Text) continue;
+    const name = await maybe(field.name);
+    if (name && isSignInWithField(name)) {
+      fields.push({ name, value: await maybe(field.value), type: field.type });
+    }
+  }
+  return providerLinks(fields);
+}
+
 async function decryptSummary(
   cipher: CipherResponse,
   ownerKey: SymmetricKey,
@@ -212,9 +227,13 @@ async function decryptSummary(
 
   let subtitle: string | null = null;
   let uris: LoginUri[] = [];
+  let providers: ProviderLink[] = [];
+  let providerOnly = false;
   if (cipher.type === CipherType.Login && cipher.login) {
     subtitle = await maybe(cipher.login.username);
     uris = await decryptUris(cipher, maybe);
+    providers = await decryptProviders(cipher, maybe);
+    providerOnly = providers.length > 0 && !cipher.login.password;
   } else if (cipher.type === CipherType.Card && cipher.card) {
     const brand = await maybe(cipher.card.brand);
     const number = await maybe(cipher.card.number);
@@ -243,6 +262,7 @@ async function decryptSummary(
       reprompt: cipher.reprompt === 1,
       revisionDate: cipher.revisionDate,
       ...(cipher.creationDate ? { creationDate: cipher.creationDate } : {}),
+      ...(providers.length > 0 ? { providers, providerOnly } : {}),
     },
     notes: cipher.reprompt === 1 ? null : await maybe(cipher.notes),
   };
@@ -395,6 +415,8 @@ export function toDetail(
     folders: readonly FolderSummary[];
     organizations: readonly OrganizationSummary[];
     collections: readonly CollectionSummary[];
+    /** Looks up other items, for the provider logins "Sign in with" fields link to. */
+    summary?: (id: string) => CipherSummary | null;
   },
 ): CipherDetail {
   const sections: (DetailSection | null)[] = [];
@@ -459,11 +481,15 @@ export function toDetail(
       ]),
     );
   }
-  if (item.fields.length > 0) {
+  // "Sign in with" fields get their own section in the item view, not a custom field row.
+  const custom = item.fields
+    .map((f, i) => ({ f, i }))
+    .filter(({ f }) => !(item.login && f.type === FieldType.Text && isSignInWithField(f.name)));
+  if (custom.length > 0) {
     sections.push(
       section(
         'Custom fields',
-        item.fields.map((f, i) => {
+        custom.map(({ f, i }) => {
           const label = f.name || 'Field';
           switch (f.type) {
             case FieldType.Hidden:
@@ -488,6 +514,17 @@ export function toDetail(
       ),
     );
   }
+
+  const links = item.login ? providerLinks(item.fields) : [];
+  const signInWith = links.map((link): SignInWithView => {
+    const linked = link.linkedId ? (names.summary?.(link.linkedId) ?? null) : null;
+    return {
+      provider: link.provider,
+      name: providerName(link.provider),
+      linked: linked ? { id: linked.id, name: linked.name, subtitle: linked.subtitle } : null,
+      linkMissing: link.linkedId !== null && !linked,
+    };
+  });
 
   const organization = item.organizationId
     ? (names.organizations.find((o) => o.id === item.organizationId)?.name ?? null)
@@ -516,6 +553,8 @@ export function toDetail(
     folderId: item.folderId,
     canEdit: item.canEdit,
     deletedDate: item.deletedDate,
+    signInWith,
+    providerOnly: signInWith.length > 0 && !login?.password,
   };
 }
 
