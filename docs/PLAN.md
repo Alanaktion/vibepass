@@ -395,6 +395,13 @@ Prioritized from beta feedback. Candidates from the spec:
   in Chromium with a virtual authenticator against Vaultwarden 1.37.5). Not yet: a check on a
   real Mac and Windows machine, and biometrics answering re-prompt.
 - Attachment upload.
+- "Sign in with" provider logins (issue #11), **built 2026-12-03** ([ADR
+  0007](adr/0007-sign-in-with-providers.md)): a `Sign in with` custom field per provider, editor
+  and item view, provider button detection and click, the save banner after a provider click,
+  and the open-and-fill chain with opt-in auto-submit. Checked by `tests/providers.test.ts`. Not
+  yet: a live check against real sites (Netlify, Vercel, GitHub, Google are unreachable from
+  the cloud sandbox), curated button rules, popup-window providers (Apple, Google One Tap), and
+  buttons in frames.
 - Edge (likely little work beyond the Chrome build) and Safari (a larger port; decide whether to
   support it at all).
 - Breach and weak-password alerts.

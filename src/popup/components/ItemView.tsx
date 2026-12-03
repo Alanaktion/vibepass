@@ -15,7 +15,7 @@ import { sendMessage } from '../../shared/messaging';
 import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
 import type { CipherDetail, DetailField, FolderSummary } from '../../vault/types';
-import { fillItem, pw } from '../actions';
+import { fillItem, pw, signIn } from '../actions';
 import { usePopup, type PopupContext } from '../context';
 import {
   canFillItem,
@@ -34,10 +34,12 @@ interface Props {
   onBack: () => void;
   /** Open the editor for this item (only offered when editing is turned on). */
   onEdit: (id: string) => void;
+  /** Open another item (a "Sign in with" provider login). */
+  onOpen?: (id: string) => void;
 }
 
 /** Item detail: large title, labeled fields with copy and reveal, websites, notes, files. */
-export function ItemView({ id, onBack, onEdit }: Props) {
+export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
   const ctx = usePopup();
   const [item, setItem] = useState<CipherDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,15 +108,17 @@ export function ItemView({ id, onBack, onEdit }: Props) {
             }}
           />
         )}
-        {item && canFill && !item.deletedDate && (
+        {item && (canFill || item.providerOnly) && !item.deletedDate && (
           <button
             type="button"
             class="fill"
+            title={item.providerOnly ? `Sign in with ${item.signInWith[0]?.name ?? ''}` : undefined}
             onClick={() => {
-              void fillItem(ctx, item.id);
+              if (item.providerOnly) void signIn(ctx, item.id);
+              else void fillItem(ctx, item.id);
             }}
           >
-            Fill
+            {item.providerOnly ? 'Sign in' : 'Fill'}
           </button>
         )}
       </header>
@@ -125,7 +129,7 @@ export function ItemView({ id, onBack, onEdit }: Props) {
       )}
       {!item && !error && <p class="muted" aria-busy="true" />}
       {item?.deletedDate && <TrashBanner item={item} ctx={ctx} onGone={onBack} />}
-      {item && <Detail item={item} ctx={ctx} />}
+      {item && <Detail item={item} ctx={ctx} onOpen={onOpen} />}
       {item && writable && <Organize item={item} ctx={ctx} onTrashed={onBack} />}
     </main>
   );
@@ -270,12 +274,21 @@ function TrashBanner({
   );
 }
 
-function Detail({ item, ctx }: { item: CipherDetail; ctx: PopupContext }) {
+function Detail({
+  item,
+  ctx,
+  onOpen,
+}: {
+  item: CipherDetail;
+  ctx: PopupContext;
+  onOpen?: ((id: string) => void) | undefined;
+}) {
   const location = [item.organization, ...item.collections, item.folder].filter(Boolean);
   return (
     <div class="detail">
       {location.length > 0 && <p class="muted location">{location.join(' · ')}</p>}
       {item.organization && !item.canEdit && <p class="muted badge">Shared, read-only</p>}
+      {item.signInWith.length > 0 && <SignInWith item={item} ctx={ctx} onOpen={onOpen} />}
       {item.sections.map((section, i) => (
         <section class="fields" key={section.title ?? String(i)}>
           {section.title && <h2>{section.title}</h2>}
@@ -344,6 +357,64 @@ function Detail({ item, ctx }: { item: CipherDetail; ctx: PopupContext }) {
       )}
       <p class="muted updated">Updated {new Date(item.revisionDate).toLocaleString()}</p>
     </div>
+  );
+}
+
+/**
+ * "Sign in with" providers: one row each, with the linked provider login. On the item's own
+ * site, the row's button clicks the provider's button on the page.
+ */
+function SignInWith({
+  item,
+  ctx,
+  onOpen,
+}: {
+  item: CipherDetail;
+  ctx: PopupContext;
+  onOpen?: ((id: string) => void) | undefined;
+}) {
+  const canClick = !item.deletedDate;
+  return (
+    <section class="fields sign-in-with">
+      <h2>Sign in with</h2>
+      {item.signInWith.map((entry) => (
+        <div class="field" key={entry.provider}>
+          <span class="label">{entry.name}</span>
+          <span class="value">
+            {entry.linked && onOpen ? (
+              <a
+                href={`#item/${entry.linked.id}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (entry.linked) onOpen(entry.linked.id);
+                }}
+              >
+                {entry.linked.subtitle ?? entry.linked.name}
+              </a>
+            ) : entry.linked ? (
+              <span>{entry.linked.subtitle ?? entry.linked.name}</span>
+            ) : entry.linkMissing ? (
+              <span class="muted">Linked login not found · any {entry.name} account</span>
+            ) : (
+              <span class="muted">Any {entry.name} account</span>
+            )}
+          </span>
+          {canClick && entry.canSignIn && (
+            <span class="actions">
+              <button
+                type="button"
+                class="sign-in-button"
+                onClick={() => {
+                  void signIn(ctx, item.id, entry.provider);
+                }}
+              >
+                Sign in with {entry.name}
+              </button>
+            </span>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 

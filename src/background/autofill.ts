@@ -12,7 +12,7 @@
  * a known payment provider gets the values for its own fields only, and a frame from any other
  * site asks in the popup first.
  */
-import { CodedError } from '../shared/errors';
+import { CodedError, isCodedError } from '../shared/errors';
 import type {
   CardFieldKey,
   CardFill,
@@ -37,6 +37,17 @@ import type { VaultState } from '../vault/state';
 import type { CipherSummary } from '../vault/types';
 import type { VaultService } from './service';
 import { isPaymentProvider } from './payment-frames';
+import {
+  formatProviderValue,
+  isProviderDomain,
+  providerBySlug,
+  providerName,
+  providerUrl,
+  SIGN_IN_WITH_FIELD,
+  toSlug,
+} from '../vault/providers';
+import { FieldType } from '../vault/types';
+import { createSignInChains } from './sign-in-chain';
 
 export interface TabsApi {
   /** Message a frame's content script: the top frame unless a frame id is given. */
@@ -53,6 +64,8 @@ export interface AutofillDeps {
   settings(): Promise<Settings>;
   copy(text: string): Promise<void>;
   now?: () => number;
+  /** Open a site in a new active tab, for "Sign in with" chains; resolves to the tab id. */
+  openTab?: (url: string) => Promise<number>;
 }
 
 /**
@@ -64,6 +77,15 @@ export const RECENT_FILL_MS = 5 * 60_000;
 /** How long after a form submit the page (or the page it led to) still offers to save. */
 export const SAVE_PROMPT_MS = 2 * 60_000;
 
+/** How long after a click on a "Sign in with" button the user's return to the site counts. */
+export const PROVIDER_RETURN_MS = 10 * 60_000;
+
+/**
+ * A page on the same site within this long of the click is the click's own navigation (an
+ * interstitial on the site), unless the tab went to another site first.
+ */
+export const PROVIDER_SETTLE_MS = 5_000;
+
 export interface FillRequest {
   tabId: number;
   id: string;
@@ -73,6 +95,8 @@ export interface FillRequest {
   masterPassword?: string | undefined;
   /** The popup's session, which may already have passed the re-prompt. */
   session?: string | undefined;
+  /** Sign in with this provider instead of filling (a "Sign in with" login). */
+  provider?: string | undefined;
 }
 
 /** What the inline menu offers with these settings, or null when it is off. */
@@ -84,6 +108,13 @@ export function menuOffer(settings: Settings): InlineMenuOffer | null {
     identities: settings.inlineMenuIdentities,
   };
   return offer.logins || offer.cards || offer.identities ? offer : null;
+}
+
+/** The inline menu's second line for a "Sign in with" login: "Sign in with GitHub · alice". */
+function signInLabel(hit: CipherSummary): string {
+  const first = hit.providers?.[0];
+  const label = first ? `Sign in with ${providerName(first.provider)}` : 'Sign in';
+  return hit.subtitle ? `${label} · ${hit.subtitle}` : label;
 }
 
 export function createAutofill(deps: AutofillDeps) {
@@ -113,6 +144,8 @@ export function createAutofill(deps: AutofillDeps) {
     frames.delete(tabId);
     recent.delete(tabId);
     pending.delete(tabId);
+    providerClicks.delete(tabId);
+    chains.tabClosed(tabId);
   }
 
   /** Ask every registered frame of the tab what it holds. Gone frames are forgotten. */
@@ -337,7 +370,12 @@ export function createAutofill(deps: AutofillDeps) {
     return saved || (found[0] ?? topTarget);
   }
 
-  async function fill(request: FillRequest): Promise<FillResult> {
+  function fill(request: FillRequest): Promise<FillResult> {
+    return fillLogin(request, false);
+  }
+
+  /** `submit`: a "Sign in with" chain on the provider's page, with auto-submit turned on. */
+  async function fillLogin(request: FillRequest, submit: boolean): Promise<FillResult> {
     const summary = deps.vault.summary(request.id);
     if (!summary) throw new CodedError('Vibepass is locked', 'locked');
     if (summary.type === CipherType.Card || summary.type === CipherType.Identity) {
@@ -370,6 +408,10 @@ export function createAutofill(deps: AutofillDeps) {
       }
     }
 
+    if (request.provider !== undefined || summary.providerOnly) {
+      return signInWith(request, summary, page.url.origin);
+    }
+
     const { item, totp } = await deps.service.fillData(request.id, {
       masterPassword: request.masterPassword,
       session: request.session,
@@ -384,6 +426,7 @@ export function createAutofill(deps: AutofillDeps) {
           username: item.login?.username ?? null,
           password: item.login?.password ?? null,
           totp: totp?.code ?? null,
+          ...(submit ? { submit: true } : {}),
         },
         target.frameId,
       ),
@@ -399,6 +442,96 @@ export function createAutofill(deps: AutofillDeps) {
       copiedTotp = true;
     }
     return { filled, copiedTotp };
+  }
+
+  /**
+   * A "Sign in with" login: click the provider's button on the page instead of filling. Nothing
+   * secret leaves the worker (the provider's slug only), so this asks for no re-prompt. Phase 3
+   * of issue #11 continues the chain on the provider's site.
+   */
+  async function signInWith(
+    request: FillRequest,
+    summary: CipherSummary,
+    origin: string,
+  ): Promise<FillResult> {
+    const links = summary.providers ?? [];
+    const slugs =
+      request.provider === undefined
+        ? links.map((l) => l.provider)
+        : links.filter((l) => l.provider === request.provider).map((l) => l.provider);
+    if (slugs.length === 0) throw new Error(`“${summary.name}” doesn’t sign in with that provider`);
+    const answer = await deps.tabs.send(request.tabId, {
+      source: 'vibepass',
+      type: 'content:click-provider',
+      origin,
+      providers: slugs,
+    });
+    const clicked =
+      typeof answer === 'object' && answer !== null && 'provider' in answer
+        ? answer.provider
+        : null;
+    if (typeof clicked !== 'string') {
+      const names = slugs.map(providerName).join(' or ');
+      throw new Error(`Couldn’t find the Sign in with ${names} button. Click it on the page.`);
+    }
+    for (const [tab, entry] of recent) if (now() - entry.at > RECENT_FILL_MS) recent.delete(tab);
+    recent.set(request.tabId, { id: request.id, at: now() });
+    chains.clicked(request.tabId, request.id, clicked, origin);
+    return { filled: [], copiedTotp: false, provider: clicked };
+  }
+
+  const chains = createSignInChains({
+    vault: deps.vault,
+    settings: () => deps.settings(),
+    now,
+    openTab: (url) => {
+      if (!deps.openTab) return Promise.reject(new Error('Vibepass can’t open tabs here'));
+      return deps.openTab(url);
+    },
+    clickProvider: async (tabId, origin, providers, wait) => {
+      const answer = await deps.tabs.send(tabId, {
+        source: 'vibepass',
+        type: 'content:click-provider',
+        origin,
+        providers,
+        wait,
+      });
+      const clicked =
+        typeof answer === 'object' && answer !== null && 'provider' in answer
+          ? answer.provider
+          : null;
+      return typeof clicked === 'string' ? clicked : null;
+    },
+    fill: ({ tabId, id, submit }) => fillLogin({ tabId, id }, submit),
+  });
+
+  /**
+   * Sign in with a "Sign in with" login from the popup: on its site, click the provider's
+   * button; anywhere else, open the site in a new tab and do it there (a chain either way).
+   */
+  async function signIn(request: {
+    tabId?: number | undefined;
+    id: string;
+    provider?: string | undefined;
+  }): Promise<{ opened: boolean; provider: string }> {
+    if (request.tabId !== undefined) {
+      try {
+        const result = await fill({
+          tabId: request.tabId,
+          id: request.id,
+          provider: request.provider,
+        });
+        return { opened: false, provider: result.provider ?? request.provider ?? '' };
+      } catch (error) {
+        // Another site, or a page Vibepass can't reach: open the item's site instead.
+        const elsewhere =
+          isCodedError(error, 'fill-mismatch') ||
+          (error instanceof Error && /^Vibepass (can’t fill|only fills)/.test(error.message));
+        if (!elsewhere) throw error;
+      }
+    }
+    const provider = await chains.open(request.id, request.provider);
+    return { opened: true, provider };
   }
 
   /**
@@ -424,7 +557,7 @@ export function createAutofill(deps: AutofillDeps) {
       ? loginsFor(tabId, url).map(({ hit, recent: isRecent }) => ({
           id: hit.id,
           name: hit.name,
-          username: hit.subtitle,
+          username: hit.providerOnly ? signInLabel(hit) : hit.subtitle,
           reprompt: hit.reprompt,
           recent: isRecent,
         }))
@@ -528,8 +661,20 @@ export function createAutofill(deps: AutofillDeps) {
   /** Sites the user said "never" for, until the browser restarts. Domains only. */
   const never = new Set<string>();
 
+  /** A "Sign in with" button the user clicked, per tab, until they come back to the site. */
+  interface ProviderClick {
+    provider: string;
+    domain: string;
+    at: number;
+    /** The tab has been on another site since (the provider's), so the next site page is the return. */
+    left: boolean;
+  }
+  const providerClicks = new Map<number, ProviderClick>();
+
   function clearPending(): void {
     pending.clear();
+    providerClicks.clear();
+    chains.clear();
   }
 
   function pendingFor(tabId: number, url: string): Pending | null {
@@ -560,8 +705,17 @@ export function createAutofill(deps: AutofillDeps) {
     if (page.url.protocol !== 'https:' && page.url.protocol !== 'http:') return null;
     const username = login.username?.trim() ?? null;
 
+    const matches = loginsFor(tabId, url).map(({ hit }) => hit);
+    // A "Sign in with" login for this account: the user signs in through the provider, so a
+    // password typed here isn't one to save onto it (issue #11).
+    if (
+      matches.some((hit) => hit.providerOnly && (!username || (hit.subtitle ?? '') === username))
+    ) {
+      return null;
+    }
     const saved = [];
-    for (const { hit } of loginsFor(tabId, url)) {
+    for (const hit of matches) {
+      if (hit.providerOnly) continue;
       saved.push({ hit, ...(await deps.service.credentials(hit.id)) });
     }
     // Already saved as is: nothing to ask.
@@ -601,9 +755,119 @@ export function createAutofill(deps: AutofillDeps) {
     return prompt;
   }
 
-  /** The banner to show on a page that just loaded, if a submit in this tab is waiting. */
+  /**
+   * The banner to show on a page that just loaded: a submit in this tab that is waiting, or the
+   * user's return from a "Sign in with" provider.
+   */
   function pendingPrompt(tabId: number, url: string): SavePrompt | null {
-    return pendingFor(tabId, url)?.prompt ?? null;
+    return pendingFor(tabId, url)?.prompt ?? providerPrompt(tabId, url);
+  }
+
+  /**
+   * The user clicked a site's "Sign in with" button. Remember the site and provider (no
+   * secrets) until they come back, and only when saving is on.
+   */
+  async function providerClicked(tabId: number, url: string, slug: string): Promise<void> {
+    if (!(await offersToSave())) return;
+    const page = parseUri(url);
+    if (!page || toSlug(slug) !== slug) return;
+    if (page.url.protocol !== 'https:' && page.url.protocol !== 'http:') return;
+    if (never.has(page.domain)) return;
+    // "Sign in with Google" on Google's own pages isn't a sign-in through another account.
+    const known = providerBySlug(slug);
+    if (known && isProviderDomain(known, page.url.hostname)) return;
+    providerClicks.set(tabId, { provider: slug, domain: page.domain, at: now(), left: false });
+  }
+
+  /** On the user's return to the site after a provider click: offer to remember it, once. */
+  function providerPrompt(tabId: number, url: string): SavePrompt | null {
+    const click = providerClicks.get(tabId);
+    const page = parseUri(url);
+    if (!click || !page) return null;
+    if (now() - click.at > PROVIDER_RETURN_MS || !deps.vault.isUnlocked) {
+      providerClicks.delete(tabId);
+      return null;
+    }
+    if (page.domain !== click.domain) {
+      click.left = true;
+      return null;
+    }
+    if (!click.left && now() - click.at < PROVIDER_SETTLE_MS) return null;
+    providerClicks.delete(tabId);
+
+    const matches = loginsFor(tabId, url).map(({ hit }) => hit);
+    // Already saved: nothing to ask.
+    if (matches.some((hit) => hit.providers?.some((l) => l.provider === click.provider))) {
+      return null;
+    }
+    const known = providerBySlug(click.provider);
+    const last = recentFor(tabId);
+    const accounts = known
+      ? deps.search
+          .matchesFor(providerUrl(known), true)
+          .filter((m) => m.type === CipherType.Login && !m.providerOnly)
+          .sort((a, b) => Number(b.id === last) - Number(a.id === last))
+          .map((m) => ({ id: m.id, name: m.name, username: m.subtitle }))
+      : [];
+    const host = page.url.hostname;
+    const prompt: SavePrompt = {
+      kind: 'provider',
+      host,
+      provider: click.provider,
+      providerName: providerName(click.provider),
+      suggestedName: host.replace(/^www\./, ''),
+      items: matches.map((m) => ({ id: m.id, name: m.name, username: m.subtitle })),
+      accounts,
+    };
+    for (const [tab, entry] of pending) if (now() - entry.at > SAVE_PROMPT_MS) pending.delete(tab);
+    pending.set(tabId, {
+      domain: page.domain,
+      origin: page.url.origin,
+      username: null,
+      password: '',
+      prompt,
+      at: now(),
+    });
+    return prompt;
+  }
+
+  /** Save the answer to a provider banner: onto a login for the site, or as a new login. */
+  async function saveProvider(
+    entry: Pending,
+    reply: Extract<SaveAnswer, { action: 'save-provider' }>,
+  ): Promise<{ message: string }> {
+    const prompt = entry.prompt;
+    if (prompt.kind !== 'provider') throw new Error('Nothing to save here anymore');
+    const account =
+      reply.linkedId === null ? null : prompt.accounts.find((a) => a.id === reply.linkedId);
+    if (account === undefined) throw new Error('That login can’t be linked from this page');
+    const link = { provider: prompt.provider, linkedId: account?.id ?? null };
+    if (reply.id !== null) {
+      if (!prompt.items.some((i) => i.id === reply.id)) {
+        throw new Error('That login can’t be changed from this page');
+      }
+      await deps.service.addProvider(reply.id, link);
+      return { message: `Saved: sign in with ${prompt.providerName}` };
+    }
+    const draft = newDraft(CipherType.Login);
+    draft.name = reply.name.trim() || prompt.suggestedName;
+    draft.login = {
+      // The provider account's username is usually the email the site knows too.
+      username: account?.username ?? '',
+      password: '',
+      totp: '',
+      uris: [{ uri: entry.origin, match: null }],
+    };
+    draft.fields = [
+      {
+        name: SIGN_IN_WITH_FIELD,
+        value: formatProviderValue(link),
+        type: FieldType.Text,
+        linkedId: null,
+      },
+    ];
+    await deps.service.saveItem({ id: null, draft });
+    return { message: 'Saved to Vibepass' };
   }
 
   /** Whether a page should send submitted logins at all. */
@@ -633,6 +897,12 @@ export function createAutofill(deps: AutofillDeps) {
       pending.delete(tabId);
       return { message: 'Password updated' };
     }
+    if (reply.action === 'save-provider') {
+      const result = await saveProvider(entry, reply);
+      pending.delete(tabId);
+      return result;
+    }
+    if (entry.prompt.kind === 'provider') throw new Error('Nothing to save here anymore');
     const draft = newDraft(CipherType.Login);
     draft.name = reply.name.trim() || entry.prompt.host;
     draft.login = {
@@ -674,6 +944,11 @@ export function createAutofill(deps: AutofillDeps) {
     pageLoaded,
     submitted,
     pendingPrompt,
+    providerClicked,
+    signIn,
+    /** A top page loaded: moves a "Sign in with" chain in that tab along. */
+    chainPageLoaded: chains.pageLoaded,
+    hasChain: chains.has,
     offersToSave,
     answer,
     clearPending,

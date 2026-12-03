@@ -21,6 +21,7 @@ import { usePopup } from '../context';
 import { errorMessage, hasMod, modLabel, withReprompt } from '../lib';
 import { CardFields, IdentityFields, SecretInput } from './DetailsEditor';
 import { IconButton } from './IconButton';
+import { isProviderField, prepareProviderFields, SignInWithEditor } from './SignInWithEditor';
 
 interface Props {
   /** null creates a new item. */
@@ -65,6 +66,11 @@ function prepare(draft: ItemDraft): ItemDraft | string {
     } catch {
       return 'The one-time password key isn’t valid. Paste the setup key or otpauth:// link.';
     }
+  }
+  if (draft.login) {
+    const fields = prepareProviderFields(draft.fields);
+    if (typeof fields === 'string') return fields;
+    draft = { ...draft, fields };
   }
   if (draft.card) {
     const card = normalizeCard(draft.card);
@@ -396,6 +402,15 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
                   <Plus size={14} aria-hidden="true" /> Add website
                 </button>
               </fieldset>
+              {!restricted && (
+                <SignInWithEditor
+                  itemId={id}
+                  fields={draft.fields}
+                  onChange={(update) => {
+                    change((d) => ({ ...d, fields: update(d.fields) }));
+                  }}
+                />
+              )}
             </>
           )}
           {draft.card && <CardFields card={draft.card} onChange={changeCard} />}
@@ -417,7 +432,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
             <fieldset>
               <legend>Custom fields</legend>
               {draft.fields.map((field, i) =>
-                field.type === FieldType.Linked ? (
+                draft.login && isProviderField(field) ? null : field.type === FieldType.Linked ? (
                   <p class="muted small" key={String(i)}>
                     {field.name || 'Field'}: linked field, kept as is
                   </p>

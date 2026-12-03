@@ -125,6 +125,8 @@ export interface FillResult {
   filled: string[];
   /** The one-time password was copied because the page had no field for it. */
   copiedTotp: boolean;
+  /** A "Sign in with" login: the provider whose button was clicked instead of filling. */
+  provider?: string;
 }
 
 /** One row of the inline menu. Names and usernames only, never secrets. */
@@ -193,6 +195,19 @@ export type SavePrompt =
       username: string | null;
       /** Logins for the site this could update, best first. */
       items: { id: string; name: string; username: string | null }[];
+    }
+  | {
+      /** The user came back from a "Sign in with" provider: remember how they signed in. */
+      kind: 'provider';
+      host: string;
+      /** Provider slug, and its display name. */
+      provider: string;
+      providerName: string;
+      suggestedName: string;
+      /** Logins for the site the provider could be added to, best first. Empty: a new login. */
+      items: { id: string; name: string; username: string | null }[];
+      /** The user's logins for the provider's site, to link; the one just filled first. */
+      accounts: { id: string; name: string; username: string | null }[];
     };
 
 /** Credentials a page submitted, as the content script read them from the form. */
@@ -207,6 +222,11 @@ export interface SubmittedLogin {
 export type SaveAnswer =
   | { action: 'save'; name: string }
   | { action: 'update'; id: string }
+  /**
+   * Save a "Sign in with" provider: onto login `id`, or a new login named `name` when `id` is
+   * null, linked to provider login `linkedId` or any account.
+   */
+  | { action: 'save-provider'; id: string | null; name: string; linkedId: string | null }
   | { action: 'dismiss' }
   /** Don't offer again for this site (until the browser restarts). */
   | { action: 'never' };
@@ -330,6 +350,8 @@ export interface MessageMap {
       confirmedOrigin?: string;
       /** Frames from other sites the user agreed may get this card or identity. */
       confirmedFrames?: string[];
+      /** Sign in with this provider (a "Sign in with" login) instead of filling. */
+      provider?: string;
     } & RepromptFields;
     response: FillResult;
   };
@@ -352,6 +374,15 @@ export interface MessageMap {
     /** `offer`: send submitted logins at all (unlocked, with editing and saving turned on). */
     response: { prompt: SavePrompt | null; offer: boolean };
   };
+  /**
+   * Sign in with a "Sign in with" login: on its site in this tab, or in a new tab on its site.
+   */
+  'autofill:sign-in': {
+    request: { tabId?: number; id: string; provider?: string };
+    response: { opened: boolean; provider: string };
+  };
+  /** The user clicked a "Sign in with" provider's button on a page (a trusted click). */
+  'autofill:provider-click': { request: { provider: string }; response: undefined };
   'autofill:save-answer': { request: SaveAnswer; response: { message: string } };
   /** Suggest a strong password for a new-password field, following the site's rules. */
   'autofill:generate': { request: { rules: string | null }; response: { password: string } };
@@ -454,6 +485,8 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'autofill:open-popup',
   'autofill:submitted',
   'autofill:pending-prompt',
+  'autofill:provider-click',
+  'autofill:sign-in',
   'autofill:save-answer',
   'autofill:generate',
   'passkey:available',
@@ -478,6 +511,7 @@ const CONTENT_SCRIPT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>([
   'autofill:open-popup',
   'autofill:submitted',
   'autofill:pending-prompt',
+  'autofill:provider-click',
   'autofill:save-answer',
   'autofill:generate',
   'passkey:available',
@@ -562,6 +596,18 @@ export type ContentRequest =
        * where it was.
        */
       onlyEmpty?: boolean;
+      /** Submit the form after filling: a "Sign in with" chain, with auto-submit turned on. */
+      submit?: boolean;
+    }
+  | {
+      source: 'vibepass';
+      type: 'content:click-provider';
+      /** The origin the worker matched the item against; the content script refuses others. */
+      origin: string;
+      /** Providers in the item's order; the first one the page has a button for is clicked. */
+      providers: string[];
+      /** Keep looking this many milliseconds while the page renders (a page Vibepass opened). */
+      wait?: number;
     };
 
 export interface PageInfo {
@@ -598,7 +644,8 @@ export function isContentRequest(value: unknown): value is ContentRequest {
     candidate?.source === 'vibepass' &&
     (candidate.type === 'content:inspect' ||
       candidate.type === 'content:fill' ||
-      candidate.type === 'content:fill-form')
+      candidate.type === 'content:fill-form' ||
+      candidate.type === 'content:click-provider')
   );
 }
 

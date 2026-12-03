@@ -42,6 +42,7 @@ import {
 import { startFrame } from './frame';
 import { listenForWebAuthnResult } from './two-factor';
 import { InlineMenu, type MenuRow } from './menu';
+import { clickProviderButton, providerOfClick } from './providers';
 
 export function countLoginForms(root: ParentNode = document): number {
   return root.querySelectorAll('input[type="password"]').length;
@@ -139,6 +140,15 @@ export function fillPage(request: Extract<ContentRequest, { type: 'content:fill'
   menu.close();
   if (request.onlyEmpty) return { filled };
   if (filled.length === 0) throw new Error('No login fields found on this page');
+  if (request.submit) {
+    const last = filled.includes('password') ? fields.password : fields.username;
+    // A moment for the page's own scripts to see the values before the form goes.
+    if (last) {
+      setTimeout(() => {
+        submitFrom(last);
+      }, 100);
+    }
+  }
   // Leave focus where the user would continue: the field after the last one we filled.
   return { filled };
 }
@@ -501,6 +511,22 @@ function looksLikeSubmit(el: Element): boolean {
   return SUBMIT_TEXT.test(text);
 }
 
+/**
+ * Submit the form a filled field is in: its submit button, else the form itself, else a
+ * sign-in button on a page with no form. Only for a "Sign in with" chain with auto-submit on.
+ */
+function submitFrom(field: HTMLElement): void {
+  const form = field.closest('form');
+  const scope: ParentNode = form ?? document;
+  const button = Array.from(
+    scope.querySelectorAll<HTMLElement>(
+      'button[type="submit"], input[type="submit"], button:not([type]), [role="button"]',
+    ),
+  ).find((el) => !(el as HTMLButtonElement).disabled && looksLikeSubmit(el));
+  if (button) button.click();
+  else form?.requestSubmit();
+}
+
 function onSubmit(event: SubmitEvent): void {
   if (!event.isTrusted) return;
   if (event.target instanceof HTMLFormElement) void captureSubmit(event.target);
@@ -522,8 +548,19 @@ function onSubmitKey(event: KeyboardEvent): void {
   void captureSubmit(scopeOf(input));
 }
 
+/**
+ * A trusted click on a "Sign in with" button: tell the worker, before the page navigates away,
+ * so it can offer to remember the provider when the user comes back (issue #11).
+ */
+function onProviderClick(event: MouseEvent): void {
+  if (!event.isTrusted || !offerToSave) return;
+  const provider = providerOfClick(event.composedPath());
+  if (provider) sendMessage('autofill:provider-click', { provider }).catch(() => undefined);
+}
+
 export function startSaveBanner(): void {
   document.addEventListener('submit', onSubmit, true);
+  document.addEventListener('click', onProviderClick, true);
   document.addEventListener('click', onSubmitClick, true);
   document.addEventListener('keydown', onSubmitKey, true);
   // A submit that navigated here: the worker still has the banner for this site.
@@ -535,14 +572,32 @@ export function startSaveBanner(): void {
     .catch(() => undefined);
 }
 
+/**
+ * A "Sign in with" login: click the provider's button on the page the worker matched. On a page
+ * Vibepass just opened, keep looking a few seconds while the page renders its buttons.
+ */
+async function clickProvider(
+  request: Extract<ContentRequest, { type: 'content:click-provider' }>,
+): Promise<{ provider: string | null }> {
+  if (location.origin !== request.origin) throw new Error('The page changed before filling');
+  const until = Date.now() + Math.min(request.wait ?? 0, 10_000);
+  for (;;) {
+    const provider = clickProviderButton(request.providers);
+    if (provider || Date.now() >= until) return { provider };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 function handle(message: unknown): Promise<unknown> | undefined {
   if (!isContentRequest(message)) return undefined;
-  return Promise.resolve().then(() =>
+  return Promise.resolve().then((): unknown =>
     message.type === 'content:inspect'
       ? inspectPage()
       : message.type === 'content:fill-form'
         ? fillFormPage(message)
-        : fillPage(message),
+        : message.type === 'content:click-provider'
+          ? clickProvider(message)
+          : fillPage(message),
   );
 }
 

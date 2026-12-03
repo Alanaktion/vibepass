@@ -10,7 +10,7 @@ import {
   type VaultStatus,
 } from '../src/shared/messages';
 import { DEFAULT_SETTINGS } from '../src/storage/settings';
-import { CipherType, type CipherDetail, type SearchHit } from '../src/vault/types';
+import { CipherType, FieldType, type CipherDetail, type SearchHit } from '../src/vault/types';
 
 const base: VaultStatus = {
   state: 'unlocked',
@@ -73,6 +73,8 @@ const detail: CipherDetail = {
   canEdit: true,
   deletedDate: null,
   revisionDate: '2026-11-25T00:00:00.000Z',
+  signInWith: [],
+  providerOnly: false,
 };
 
 type Responder = (payload: unknown) => Envelope<unknown>;
@@ -686,6 +688,82 @@ describe('popup', () => {
       await waitFor(() => {
         expect(calls.filter((c) => c.type === 'vault:save').at(-1)?.payload).toMatchObject({
           overwrite: true,
+        });
+      });
+    });
+
+    it('adds a Sign in with provider linked to a provider login', async () => {
+      const calls = writeBackend({
+        'vault:search': (payload) =>
+          (payload as { url?: string }).url === 'https://github.com/'
+            ? {
+                ok: true,
+                data: [
+                  { ...hit('gh1', 'GitHub', true), subtitle: 'octo' },
+                  hit('x', 'Unrelated', false),
+                ],
+              }
+            : { ok: true, data: [hit('a', 'Example Login', true)] },
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add sign-in provider' }));
+      expect(screen.getByLabelText<HTMLSelectElement>('Sign-in provider 1').value).toBe('github');
+      const account = screen.getByLabelText<HTMLSelectElement>('Sign-in provider 1 account');
+      await screen.findByText('octo (GitHub)');
+      expect(screen.queryByText('Unrelated')).toBeNull();
+      fireEvent.change(account, { target: { value: 'gh1' } });
+      // Not listed again as an ordinary custom field.
+      expect(screen.queryByLabelText('Field 1 name')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+          draft: {
+            fields: [{ name: 'Sign in with', value: 'github:gh1', type: FieldType.Text }],
+          },
+        });
+      });
+    });
+
+    it('shows Sign in with providers and signs in with one', async () => {
+      const calls = backend(base, {
+        'vault:item': () => ({
+          ok: true,
+          data: {
+            ...detail,
+            sections: [],
+            providerOnly: true,
+            signInWith: [
+              {
+                provider: 'github',
+                name: 'GitHub',
+                linked: { id: 'gh1', name: 'GitHub', subtitle: 'octo' },
+                linkMissing: false,
+                canSignIn: true,
+              },
+              {
+                provider: 'google',
+                name: 'Google',
+                linked: null,
+                linkMissing: true,
+                canSignIn: true,
+              },
+            ],
+          },
+        }),
+        'autofill:sign-in': () => ({ ok: true, data: { opened: false, provider: 'google' } }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      expect(await screen.findByText('octo')).toBeTruthy();
+      expect(screen.getByText('Linked login not found · any Google account')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'autofill:sign-in')?.payload).toMatchObject({
+          id: 'a',
+          provider: 'google',
         });
       });
     });

@@ -202,9 +202,17 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const tabId = sender.tab?.id;
       const url = sender.url;
       log.debug('page ready', { tabId: tabId ?? -1, loginForms });
-      // Only the top page fills on load, and only for the page the browser says sent this.
-      if (loginForms === 0 || !ctx.autofill) return undefined;
+      if (!ctx.autofill) return undefined;
       if (tabId === undefined || sender.frameId !== 0 || url === undefined) return undefined;
+      // A "Sign in with" chain in this tab moves on with every page, login form or not.
+      if (ctx.autofill.hasChain(tabId)) {
+        await ctx.autofill.chainPageLoaded(tabId, url, loginForms).catch(() => {
+          log.debug('sign-in chain step skipped');
+        });
+        return undefined;
+      }
+      // Only the top page fills on load, and only for the page the browser says sent this.
+      if (loginForms === 0) return undefined;
       // Restores an unlocked vault after the worker restarted, like the inline menu does.
       await service.status();
       await ctx.autofill.pageLoaded(tabId, url).catch(() => {
@@ -246,6 +254,12 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       await service.status();
       const autofill = need(ctx.autofill, 'Autofill');
       return { prompt: autofill.pendingPrompt(tabId, url), offer: await autofill.offersToSave() };
+    },
+    'autofill:sign-in': (request) => need(ctx.autofill, 'Autofill').signIn(request),
+    'autofill:provider-click': async ({ provider }, sender) => {
+      const { tabId, url } = topFrameTab(sender);
+      await need(ctx.autofill, 'Autofill').providerClicked(tabId, url, provider);
+      return undefined;
     },
     'autofill:save-answer': (reply, sender) => {
       const { tabId, url } = topFrameTab(sender);

@@ -120,7 +120,7 @@ export async function inspectFrame(): Promise<FrameInfo> {
 
 /** Fill what the worker sent, after checking the frame is still the one it checked. */
 export async function fillFrame(
-  request: Exclude<ContentRequest, { type: 'content:inspect' }>,
+  request: Extract<ContentRequest, { type: 'content:fill' | 'content:fill-form' }>,
 ): Promise<{ filled: string[] }> {
   if (location.origin !== request.origin) throw new Error('The page changed before filling');
   // The page could have hidden or covered the frame since the worker looked.
@@ -150,7 +150,10 @@ export async function fillFrame(
 
 function handle(message: unknown): Promise<unknown> | undefined {
   if (!isContentRequest(message)) return undefined;
-  return message.type === 'content:inspect' ? inspectFrame() : fillFrame(message);
+  if (message.type === 'content:inspect') return inspectFrame();
+  // Provider buttons are only looked for on the top page.
+  if (message.type === 'content:click-provider') return Promise.resolve({ provider: null });
+  return fillFrame(message);
 }
 
 function hasFields(): boolean {

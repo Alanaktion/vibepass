@@ -74,7 +74,7 @@ export function pw(answer: RepromptAnswer | undefined): RepromptFields {
  * Fill an item into the tab the popup opened over, then close the popup. Asks before filling
  * an item that isn't saved for the page, and for the master password on re-prompt items.
  */
-export async function fillItem(ctx: PopupContext, id: string): Promise<boolean> {
+export async function fillItem(ctx: PopupContext, id: string, provider?: string): Promise<boolean> {
   const tab = ctx.tab;
   if (!tab) {
     ctx.toast('Open a web page to fill');
@@ -89,6 +89,7 @@ export async function fillItem(ctx: PopupContext, id: string): Promise<boolean> 
         id,
         ...(confirmedOrigin === undefined ? {} : { confirmedOrigin }),
         ...(confirmedFrames === undefined ? {} : { confirmedFrames }),
+        ...(provider === undefined ? {} : { provider }),
         ...pw(masterPassword),
       }),
     );
@@ -123,6 +124,26 @@ export async function fillItem(ctx: PopupContext, id: string): Promise<boolean> 
     return true;
   } catch (error) {
     ctx.toast(errorMessage(error, 'Could not fill'));
+    return false;
+  }
+}
+
+/**
+ * Sign in with a "Sign in with" login: on its site, click the provider's button; elsewhere,
+ * open the site in a new tab and sign in there. Vibepass then fills the linked provider login
+ * on the provider's pages. Closes the popup when it starts.
+ */
+export async function signIn(ctx: PopupContext, id: string, provider?: string): Promise<boolean> {
+  try {
+    await sendMessage('autofill:sign-in', {
+      id,
+      ...(ctx.tab ? { tabId: ctx.tab.id } : {}),
+      ...(provider === undefined ? {} : { provider }),
+    });
+    window.close();
+    return true;
+  } catch (error) {
+    ctx.toast(errorMessage(error, 'Could not sign in'));
     return false;
   }
 }

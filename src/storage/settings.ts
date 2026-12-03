@@ -38,6 +38,11 @@ export interface Settings {
    */
   passkeys: boolean;
   skipPasskeyVerification: boolean;
+  /**
+   * In a "Sign in with" chain Vibepass started, submit the provider's login form after filling
+   * it. Off by default, and never outside such a chain (issue #11).
+   */
+  signInWithAutoSubmit: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -55,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   offerToSave: true,
   passkeys: true,
   skipPasskeyVerification: false,
+  signInWithAutoSubmit: false,
 };
 
 export const LOCK_AFTER_CHOICES = [1, 5, 15, 30, 60, 240, 0] as const;
