@@ -42,7 +42,7 @@ import {
 import { startFrame } from './frame';
 import { listenForWebAuthnResult } from './two-factor';
 import { InlineMenu, type MenuRow } from './menu';
-import { clickProviderButton } from './providers';
+import { clickProviderButton, providerOfClick } from './providers';
 
 export function countLoginForms(root: ParentNode = document): number {
   return root.querySelectorAll('input[type="password"]').length;
@@ -523,8 +523,19 @@ function onSubmitKey(event: KeyboardEvent): void {
   void captureSubmit(scopeOf(input));
 }
 
+/**
+ * A trusted click on a "Sign in with" button: tell the worker, before the page navigates away,
+ * so it can offer to remember the provider when the user comes back (issue #11).
+ */
+function onProviderClick(event: MouseEvent): void {
+  if (!event.isTrusted || !offerToSave) return;
+  const provider = providerOfClick(event.composedPath());
+  if (provider) sendMessage('autofill:provider-click', { provider }).catch(() => undefined);
+}
+
 export function startSaveBanner(): void {
   document.addEventListener('submit', onSubmit, true);
+  document.addEventListener('click', onProviderClick, true);
   document.addEventListener('click', onSubmitClick, true);
   document.addEventListener('keydown', onSubmitKey, true);
   // A submit that navigated here: the worker still has the banner for this site.

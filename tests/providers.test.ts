@@ -266,3 +266,147 @@ describe('Sign in with logins', () => {
     expect(prompt).toBeNull();
   });
 });
+
+describe('saving a Sign in with login', () => {
+  let clock = 1_000_000;
+  const later = (ms: number) => {
+    clock += ms;
+  };
+
+  async function saving() {
+    clock = 1_000_000;
+    const vault = new VaultState();
+    const search = createSearchIndex();
+    const { service } = createTestService(vault, search, fakeServer(fixture));
+    await service.login(LOGIN);
+    const github = newDraft(CipherType.Login);
+    github.name = 'GitHub';
+    github.login = {
+      username: 'alice',
+      password: 'gh-secret',
+      totp: '',
+      uris: [{ uri: 'https://github.com', match: null }],
+    };
+    const githubId = await service.saveItem({ id: null, draft: github });
+    const autofill = createAutofill({
+      vault,
+      search,
+      service,
+      tabs: { send: vi.fn(() => Promise.resolve({})), inject: vi.fn(() => Promise.resolve()) },
+      copy: vi.fn(() => Promise.resolve()),
+      settings: () => Promise.resolve({ ...DEFAULT_SETTINGS, allowEdits: true }),
+      now: () => clock,
+    });
+    return { autofill, service, vault, search, githubId };
+  }
+
+  it('offers to save on return from the provider, as a new linked login', async () => {
+    const { autofill, vault, search, githubId } = await saving();
+    await autofill.providerClicked(4, 'https://app.netlify.com/login', 'github');
+    // The click's own navigation, still on the site: not yet.
+    expect(autofill.pendingPrompt(4, 'https://app.netlify.com/login')).toBeNull();
+    later(1000);
+    expect(autofill.pendingPrompt(4, 'https://github.com/login/oauth/authorize')).toBeNull();
+    later(1000);
+    const prompt = autofill.pendingPrompt(4, 'https://app.netlify.com/teams');
+    expect(prompt).toEqual({
+      kind: 'provider',
+      host: 'app.netlify.com',
+      provider: 'github',
+      providerName: 'GitHub',
+      suggestedName: 'app.netlify.com',
+      items: [],
+      accounts: [{ id: githubId, name: 'GitHub', username: 'alice' }],
+    });
+    // Once only, but the same banner on a reload while it waits.
+    expect(autofill.pendingPrompt(4, 'https://app.netlify.com/teams')).toEqual(prompt);
+    await expect(
+      autofill.answer(4, 'https://app.netlify.com/teams', {
+        action: 'save-provider',
+        id: null,
+        name: 'Netlify',
+        linkedId: 'someone-else',
+      }),
+    ).rejects.toThrow('can’t be linked');
+    const { message } = await autofill.answer(4, 'https://app.netlify.com/teams', {
+      action: 'save-provider',
+      id: null,
+      name: 'Netlify',
+      linkedId: githubId,
+    });
+    expect(message).toBe('Saved to Vibepass');
+    const saved = search.matchesFor('https://app.netlify.com/', true)[0]!;
+    expect(saved.name).toBe('Netlify');
+    expect(vault.summary(saved.id)).toMatchObject({
+      subtitle: 'alice',
+      providerOnly: true,
+      providers: [{ provider: 'github', linkedId: githubId }],
+    });
+    expect(autofill.pendingPrompt(4, 'https://app.netlify.com/teams')).toBeNull();
+  });
+
+  it('adds the provider to a login the site already has', async () => {
+    const { autofill, service, vault } = await saving();
+    const existing = newDraft(CipherType.Login);
+    existing.name = 'Vercel';
+    existing.login = {
+      username: 'alice@example.com',
+      password: 'pw',
+      totp: '',
+      uris: [{ uri: 'https://vercel.com', match: null }],
+    };
+    const id = await service.saveItem({ id: null, draft: existing });
+    await autofill.providerClicked(4, 'https://vercel.com/login', 'google');
+    later(60_000);
+    const prompt = autofill.pendingPrompt(4, 'https://vercel.com/dashboard');
+    expect(prompt).toMatchObject({
+      kind: 'provider',
+      items: [{ id, name: 'Vercel', username: 'alice@example.com' }],
+      accounts: [],
+    });
+    await autofill.answer(4, 'https://vercel.com/dashboard', {
+      action: 'save-provider',
+      id,
+      name: '',
+      linkedId: null,
+    });
+    expect(vault.summary(id)).toMatchObject({
+      providers: [{ provider: 'google', linkedId: null }],
+      providerOnly: false,
+    });
+    // Saved now: no second offer.
+    await autofill.providerClicked(4, 'https://vercel.com/login', 'google');
+    later(60_000);
+    expect(autofill.pendingPrompt(4, 'https://vercel.com/dashboard')).toBeNull();
+  });
+
+  it('forgets a click after a while, and ignores the provider’s own site', async () => {
+    const { autofill } = await saving();
+    await autofill.providerClicked(4, 'https://app.netlify.com/login', 'github');
+    later(11 * 60_000);
+    expect(autofill.pendingPrompt(4, 'https://app.netlify.com/')).toBeNull();
+    await autofill.providerClicked(4, 'https://accounts.google.com/', 'google');
+    later(60_000);
+    expect(autofill.pendingPrompt(4, 'https://accounts.google.com/')).toBeNull();
+    await autofill.providerClicked(4, 'https://app.netlify.com/login', 'Not A Slug');
+    later(60_000);
+    expect(autofill.pendingPrompt(4, 'https://app.netlify.com/')).toBeNull();
+  });
+});
+
+describe('provider click detection', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('names the provider of a clicked button, from inside it', async () => {
+    const { providerOfClick } = await import('../src/content/providers');
+    document.body.innerHTML = `
+      <button id="gh"><span id="inner">Continue with GitHub</span></button>
+      <button id="plain">Log in</button>`;
+    const inner = document.getElementById('inner')!;
+    const gh = document.getElementById('gh')!;
+    expect(providerOfClick([inner, gh, document.body])).toBe('github');
+    expect(providerOfClick([document.getElementById('plain')!, document.body])).toBeNull();
+  });
+});

@@ -130,7 +130,9 @@ autofill, and a calm item view. Nothing to migrate.
   Vibepass can't find the button, it says so and you click it yourself. Each provider is saved as
   an ordinary text custom field named `Sign in with`, value `github` or `github:<item id>`, so
   the item syncs and opens as usual in Bitwarden's own apps. Vibepass doesn't offer to save a
-  password onto these logins. Known providers: GitHub, Google, Apple, Microsoft, Facebook,
+  password onto these logins. With saving on, clicking a site's "Continue with GitHub" button
+  and coming back signed in offers "Save “Sign in with GitHub” for this site?", as a new login or
+  onto a login you already have there, linked to one of your GitHub logins or any account. Known providers: GitHub, Google, Apple, Microsoft, Facebook,
   Slack, Discord, X, Amazon, and Okta (remembered, never clicked); any other name is kept as
   typed.
 - **Finding login fields:** Vibepass uses Bitwarden's field-detection keywords and its curated

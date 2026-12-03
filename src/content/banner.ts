@@ -30,6 +30,7 @@ export const CARD_STYLE = `
 .brand { color: #6b6b70; font-size: 11px; letter-spacing: 0.02em; }
 .title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .sub { color: #6b6b70; overflow-wrap: anywhere; }
+label[hidden] { display: none; }
 label { display: flex; flex-direction: column; gap: 3px; color: #6b6b70; font-size: 12px; }
 input, select {
   font: inherit; color: inherit; background: transparent;
@@ -194,6 +195,11 @@ export class SaveBanner {
       return;
     }
 
+    if (prompt.kind === 'provider') {
+      this.renderProvider(prompt, card, status);
+      return;
+    }
+
     const [first] = prompt.items;
     card.append(
       this.el(
@@ -229,6 +235,91 @@ export class SaveBanner {
       }),
       this.button('Not now', '', () => {
         void this.answer({ action: 'dismiss' });
+      }),
+    );
+    card.append(actions, status);
+  }
+
+  /** "Save “Sign in with GitHub” for app.netlify.com?": onto a login for the site, or a new one. */
+  private renderProvider(
+    prompt: Extract<SavePrompt, { kind: 'provider' }>,
+    card: HTMLElement,
+    status: HTMLElement,
+  ): void {
+    card.append(
+      this.el('div', 'title', `Save “Sign in with ${prompt.providerName}” for ${prompt.host}?`),
+    );
+    const NEW = '';
+    let target: HTMLSelectElement | null = null;
+    if (prompt.items.length > 0) {
+      const label = this.el('label', '', 'Save to');
+      target = this.el('select', '');
+      for (const item of prompt.items) {
+        const option = this.el(
+          'option',
+          '',
+          item.username ? `${item.name} (${item.username})` : item.name,
+        );
+        option.value = item.id;
+        target.append(option);
+      }
+      const fresh = this.el('option', '', 'A new login');
+      fresh.value = NEW;
+      target.append(fresh);
+      label.append(target);
+      card.append(label);
+    }
+    const nameLabel = this.el('label', '', 'Name');
+    const name = this.el('input', '');
+    name.value = prompt.suggestedName;
+    nameLabel.append(name);
+    card.append(nameLabel);
+    const syncName = () => {
+      nameLabel.hidden = target !== null && target.value !== NEW;
+    };
+    target?.addEventListener('change', syncName);
+    syncName();
+
+    let account: HTMLSelectElement | null = null;
+    if (prompt.accounts.length > 0) {
+      const label = this.el('label', '', `${prompt.providerName} account`);
+      account = this.el('select', '');
+      for (const item of prompt.accounts) {
+        const option = this.el(
+          'option',
+          '',
+          item.username ? `${item.username} (${item.name})` : item.name,
+        );
+        option.value = item.id;
+        account.append(option);
+      }
+      const any = this.el('option', '', `Any ${prompt.providerName} account`);
+      any.value = NEW;
+      account.append(any);
+      label.append(account);
+      card.append(label);
+    }
+
+    const save = () => {
+      const id = target && target.value !== NEW ? target.value : null;
+      const linkedId = account && account.value !== NEW ? account.value : null;
+      void this.answer({ action: 'save-provider', id, name: name.value, linkedId }, status);
+    };
+    name.addEventListener('keydown', (event) => {
+      if (event.isTrusted && event.key === 'Enter') {
+        event.preventDefault();
+        save();
+      }
+    });
+    const actions = this.el('div', 'actions');
+    actions.append(
+      this.button('Save', 'primary', save),
+      this.button('Not now', '', () => {
+        void this.answer({ action: 'dismiss' });
+      }),
+      this.el('span', 'grow'),
+      this.button('Never for this site', 'link', () => {
+        void this.answer({ action: 'never' });
       }),
     );
     card.append(actions, status);

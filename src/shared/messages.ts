@@ -195,6 +195,19 @@ export type SavePrompt =
       username: string | null;
       /** Logins for the site this could update, best first. */
       items: { id: string; name: string; username: string | null }[];
+    }
+  | {
+      /** The user came back from a "Sign in with" provider: remember how they signed in. */
+      kind: 'provider';
+      host: string;
+      /** Provider slug, and its display name. */
+      provider: string;
+      providerName: string;
+      suggestedName: string;
+      /** Logins for the site the provider could be added to, best first. Empty: a new login. */
+      items: { id: string; name: string; username: string | null }[];
+      /** The user's logins for the provider's site, to link; the one just filled first. */
+      accounts: { id: string; name: string; username: string | null }[];
     };
 
 /** Credentials a page submitted, as the content script read them from the form. */
@@ -209,6 +222,11 @@ export interface SubmittedLogin {
 export type SaveAnswer =
   | { action: 'save'; name: string }
   | { action: 'update'; id: string }
+  /**
+   * Save a "Sign in with" provider: onto login `id`, or a new login named `name` when `id` is
+   * null, linked to provider login `linkedId` or any account.
+   */
+  | { action: 'save-provider'; id: string | null; name: string; linkedId: string | null }
   | { action: 'dismiss' }
   /** Don't offer again for this site (until the browser restarts). */
   | { action: 'never' };
@@ -356,6 +374,8 @@ export interface MessageMap {
     /** `offer`: send submitted logins at all (unlocked, with editing and saving turned on). */
     response: { prompt: SavePrompt | null; offer: boolean };
   };
+  /** The user clicked a "Sign in with" provider's button on a page (a trusted click). */
+  'autofill:provider-click': { request: { provider: string }; response: undefined };
   'autofill:save-answer': { request: SaveAnswer; response: { message: string } };
   /** Suggest a strong password for a new-password field, following the site's rules. */
   'autofill:generate': { request: { rules: string | null }; response: { password: string } };
@@ -458,6 +478,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'autofill:open-popup',
   'autofill:submitted',
   'autofill:pending-prompt',
+  'autofill:provider-click',
   'autofill:save-answer',
   'autofill:generate',
   'passkey:available',

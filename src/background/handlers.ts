@@ -247,6 +247,11 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const autofill = need(ctx.autofill, 'Autofill');
       return { prompt: autofill.pendingPrompt(tabId, url), offer: await autofill.offersToSave() };
     },
+    'autofill:provider-click': async ({ provider }, sender) => {
+      const { tabId, url } = topFrameTab(sender);
+      await need(ctx.autofill, 'Autofill').providerClicked(tabId, url, provider);
+      return undefined;
+    },
     'autofill:save-answer': (reply, sender) => {
       const { tabId, url } = topFrameTab(sender);
       return need(ctx.autofill, 'Autofill').answer(tabId, url, reply);

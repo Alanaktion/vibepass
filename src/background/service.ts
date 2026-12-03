@@ -88,7 +88,15 @@ import type { StoredPasskey } from '../vault/passkey';
 import type { VaultState } from '../vault/state';
 import { generateTotp, type TotpCode } from '../vault/totp';
 import {
+  formatProviderValue,
+  isSignInWithField,
+  parseProviderValue,
+  SIGN_IN_WITH_FIELD,
+  type ProviderLink,
+} from '../vault/providers';
+import {
   CipherType,
+  FieldType,
   type CipherDetail,
   type EditableItem,
   type FolderSummary,
@@ -1783,6 +1791,32 @@ export class VaultService {
     if (!item.login) throw new Error('Only logins have a password to update');
     const draft = toDraft(item);
     if (draft.login) draft.login.password = password;
+    await this.persistItem({ id, draft, revisionDate: item.revisionDate }, 'worker');
+  }
+
+  /**
+   * Add a "Sign in with" provider to a login (from the save banner). A provider it already has
+   * is replaced, so the link is updated rather than doubled.
+   */
+  async addProvider(id: string, link: ProviderLink): Promise<void> {
+    const item = await this.decryptItem(id, null);
+    if (!item.login) throw new Error('Only logins can sign in with a provider');
+    if (!item.canEdit) throw new Error('You can’t edit this item');
+    const draft = toDraft(item);
+    const field = {
+      name: SIGN_IN_WITH_FIELD,
+      value: formatProviderValue(link),
+      type: FieldType.Text,
+      linkedId: null,
+    };
+    const at = draft.fields.findIndex(
+      (f) =>
+        f.type === FieldType.Text &&
+        isSignInWithField(f.name) &&
+        parseProviderValue(f.value)?.provider === link.provider,
+    );
+    if (at === -1) draft.fields.push(field);
+    else draft.fields[at] = field;
     await this.persistItem({ id, draft, revisionDate: item.revisionDate }, 'worker');
   }
 

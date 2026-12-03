@@ -7,7 +7,7 @@
  * Curated selectors for sites the heuristic misses live in `provider-rules.json`, keyed by host,
  * and win over the heuristic.
  */
-import { providerBySlug, isProviderDomain, type Provider } from '../vault/providers';
+import { providerBySlug, isProviderDomain, PROVIDERS, type Provider } from '../vault/providers';
 import rules from './provider-rules.json';
 
 const CLICKABLE =
@@ -203,4 +203,24 @@ export function clickProviderButton(slugs: readonly string[]): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Which provider's sign-in button a click landed on, for the save banner: the clickable element
+ * on the click's path that a curated rule or the heuristic names. Null for anything else.
+ */
+export function providerOfClick(path: readonly EventTarget[]): string | null {
+  const el = path.find((t): t is Element => t instanceof Element && t.matches(CLICKABLE));
+  if (!el) return null;
+  for (const provider of PROVIDERS) {
+    if (ruleSelectors(location.hostname, provider.slug).some((sel) => el.matches(sel))) {
+      return provider.slug;
+    }
+  }
+  let best: { slug: string; score: number } | null = null;
+  for (const provider of PROVIDERS) {
+    const score = scoreButton(el, provider);
+    if (score > (best?.score ?? 0)) best = { slug: provider.slug, score };
+  }
+  return best && best.score >= LIKELY ? best.slug : null;
 }
