@@ -211,7 +211,7 @@ try {
   await popup.keyboard.press('Escape');
   await popup.getByLabel('Search vault', { exact: true }).waitFor();
 
-  const targets = (await send('vault:save-targets')).data;
+  const { targets } = (await send('vault:save-targets')).data;
   check(
     'the organization is offered with both collections',
     targets.length === 1 &&
