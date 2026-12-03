@@ -511,6 +511,7 @@ const CONTENT_SCRIPT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>([
   'autofill:open-popup',
   'autofill:submitted',
   'autofill:pending-prompt',
+  'autofill:provider-click',
   'autofill:save-answer',
   'autofill:generate',
   'passkey:available',

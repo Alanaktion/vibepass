@@ -19,6 +19,7 @@ export default defineConfig(
       'scripts/dev/org-write-check.mjs',
       'scripts/dev/passkey-check.mjs',
       'scripts/dev/form-fill-check.mjs',
+      'scripts/dev/sign-in-with-check.mjs',
       'scripts/dev/frame-fill-check.mjs',
       'scripts/dev/live-sync-check.mjs',
       'scripts/dev/biometric-check.mjs',

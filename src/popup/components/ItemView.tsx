@@ -403,7 +403,7 @@ function SignInWith({
             <span class="actions">
               <button
                 type="button"
-                class="ghost"
+                class="sign-in-button"
                 onClick={() => {
                   void signIn(ctx, item.id, entry.provider);
                 }}

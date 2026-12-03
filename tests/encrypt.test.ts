@@ -206,6 +206,36 @@ describe.each(Object.entries(officialVaults))('round trips (%s)', (_name, fixtur
     expect(toDraft(ours)).toEqual({ ...draft, folderId: null });
   });
 
+  it('a Sign in with login (no password, provider fields) reads back in the official client', async () => {
+    const draft: ItemDraft = {
+      ...newDraft(CipherType.Login),
+      name: 'Netlify',
+      login: {
+        username: 'alice@example.com',
+        password: '',
+        totp: '',
+        uris: [{ uri: 'https://app.netlify.com', match: null }],
+      },
+      fields: [
+        {
+          name: 'Sign in with',
+          value: 'github:3f0c2a1e-0000-4000-8000-000000000001',
+          type: FieldType.Text,
+          linkedId: null,
+        },
+        { name: 'Sign in with', value: 'google', type: FieldType.Text, linkedId: null },
+      ],
+    };
+    const request = await encryptDraft(draft, null, null, context());
+    const view = await officialDecrypt(official, asStored(request, NEW_ID));
+    expect(view.login?.username).toBe('alice@example.com');
+    expect(view.login?.password ?? null).toBeNull();
+    expect(view.fields?.map((f) => [f.name, f.value ?? null, f.type])).toEqual([
+      ['Sign in with', 'github:3f0c2a1e-0000-4000-8000-000000000001', FieldType.Text],
+      ['Sign in with', 'google', FieldType.Text],
+    ]);
+  });
+
   it('a new secure note reads back in the official client', async () => {
     const draft = { ...newDraft(CipherType.SecureNote), name: 'Note', notes: 'body' };
     const request = await encryptDraft(draft, null, null, context());

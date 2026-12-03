@@ -258,6 +258,8 @@ node scripts/dev/form-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/frame-fill-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/biometric-check.mjs http://127.0.0.1:8000 live@example.test
 node scripts/dev/live-sync-check.mjs http://127.0.0.1:8000 live@example.test
+# Needs port 443 (root): maps github.com and app.site.test to a local https stand-in.
+node scripts/dev/sign-in-with-check.mjs http://127.0.0.1:8000 live@example.test
 # Security keys need a secure origin matching the server's DOMAIN: run Vaultwarden with
 # -e DOMAIN=http://localhost:8000 and use a fresh account (it turns on WebAuthn two-step login).
 node scripts/dev/two-factor-check.mjs http://localhost:8000 fresh@example.test
@@ -267,7 +269,7 @@ See the README for the full Docker command. Vaultwarden rate-limits logins (abou
 so wait between repeated runs (or start it with `-e LOGIN_RATELIMIT_MAX_BURST=1000`), and run
 with `NO_PROXY='*'` behind a proxy. Run the live checks for changes to login, sync, unlock,
 autofill, the inline menu, passkeys, or anything that writes (`write-check.mjs`, `org-write-check.mjs`,
-`passkey-check.mjs`, `form-fill-check.mjs`, `frame-fill-check.mjs`, and `live-sync-check.mjs` write to the vault, so only against a throwaway
+`passkey-check.mjs`, `form-fill-check.mjs`, `frame-fill-check.mjs`, `live-sync-check.mjs`, and `sign-in-with-check.mjs` write to the vault, so only against a throwaway
 server).
 
 ## Workflow

@@ -328,6 +328,17 @@ button.fill {
   cursor: pointer;
 }
 
+button.sign-in-button {
+  font-size: 0.9em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.sign-in-button:hover,
+button.sign-in-button:focus-visible {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
 button.ghost {
   border-color: transparent;
   cursor: pointer;
