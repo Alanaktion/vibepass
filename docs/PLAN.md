@@ -408,6 +408,12 @@ Prioritized from beta feedback. Candidates from the spec:
   on page load, Sign in with, TOTP, passkeys), new organizations start hidden, and new items
   save to a shown vault. Checked by `tests/scope.test.ts`. Not yet: collection or folder scopes,
   a collection picker in the save banner, and a live check against Vaultwarden.
+- Full view in a tab (issue #15), **built 2026-12-04** ([ADR 0009](adr/0009-full-view.md)):
+  sidebar, list, and item side by side; bulk favorite, move to folder, and trash; unsaved-edit
+  guard; deep links; 5-minute re-prompt grants in tabs; no fill. Checked by
+  `tests/full-view.test.ts`, `tests/full-view-ui.test.tsx`, and the bulk tests in
+  `tests/writes.test.ts`. Not yet: a live check against Vaultwarden, bulk move into an
+  organization, and keyboard shortcuts for checking items.
 - Edge (likely little work beyond the Chrome build) and Safari (a larger port; decide whether to
   support it at all).
 - Breach and weak-password alerts.

@@ -65,9 +65,13 @@ html.full body {
 
 html.full #app {
   height: 100%;
-  max-width: 760px;
+}
+
+/* Setup and unlock keep the popup's column, centered. */
+html.full #app > .screen {
+  width: 100%;
+  max-width: 440px;
   margin: 0 auto;
-  border-inline: 1px solid var(--border);
 }
 
 /* Chrome applies its default page zoom to the popup but caps the popup at 600 device pixels,
@@ -1336,4 +1340,158 @@ kbd {
 
 .menu .check {
   color: var(--accent);
+}
+
+/* The full view (issue #15): sidebar, list, and the open item side by side. */
+.full-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 220px minmax(280px, 380px) minmax(0, 1fr);
+}
+
+.full-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 8px 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border-inline-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 3%, var(--bg));
+}
+
+.nav-section ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-heading {
+  align-items: center;
+  min-height: 24px;
+  margin: 0 0 2px;
+  padding: 0 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+button.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  text-align: start;
+  color: var(--fg);
+}
+
+button.nav-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.nav-item[aria-current='true'] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  font-weight: 600;
+}
+
+.full-sidebar-bar {
+  position: sticky;
+  bottom: 0;
+  align-items: center;
+  gap: 2px;
+  margin: auto -8px 0;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: inherit;
+}
+
+.full-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 12px 0;
+  border-inline-end: 1px solid var(--border);
+}
+
+.full-list .list-controls {
+  align-items: center;
+  margin-top: 8px;
+}
+
+.full-list .count {
+  font-size: 0.92em;
+}
+
+.full-list .results {
+  margin-top: 4px;
+}
+
+.full-list .results li.cursor {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.full-list .results input[type='checkbox'],
+.full-list .check-all {
+  flex: none;
+  margin: 0 2px 0 4px;
+}
+
+.bulk-bar {
+  align-items: center;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.bulk-bar button.link {
+  margin: 0 4px;
+}
+
+.full-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.full-detail > .screen {
+  width: 100%;
+  max-width: 760px;
+  padding: 16px 20px;
+}
+
+.full-detail > .screen > header {
+  top: -16px;
+  margin: -16px -20px 0;
+  padding: 12px 20px 8px;
+}
+
+.full-detail > .screen > .bottombar {
+  bottom: -16px;
+  margin: auto -20px -16px;
+  padding: 5px 16px;
+}
+
+.full-empty {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: 24px;
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  .full-layout {
+    grid-template-columns: 180px minmax(240px, 320px) minmax(0, 1fr);
+  }
 }

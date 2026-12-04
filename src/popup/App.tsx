@@ -18,6 +18,8 @@ import { TrashView } from './components/TrashView';
 import type { NewItemType } from '../vault/draft';
 import { CipherType } from '../vault/types';
 import { activeTab, modLabel, type ActiveTab, type RepromptAnswer } from './lib';
+import { FullVault } from './full/FullVault';
+import { isFullView } from './surface';
 
 type View =
   | { kind: 'list' }
@@ -170,6 +172,20 @@ export function App() {
       screen = <LockScreen status={status} onStatus={setStatus} />;
       break;
     case 'unlocked':
+      // The full view lays out list and item side by side (issue #15).
+      if (isFullView()) {
+        screen = (
+          <FullVault
+            listView={listView}
+            onListView={(next) => {
+              setListView(next);
+              void listViewStore.save(next).catch(() => undefined);
+            }}
+            onSettings={setSettings}
+          />
+        );
+        break;
+      }
       switch (view.kind) {
         case 'item':
           screen = <ItemView id={view.id} onBack={back} onEdit={edit} onOpen={open} />;

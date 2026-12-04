@@ -16,7 +16,8 @@ import { CipherType, type ListSortKey } from '../../vault/types';
 import { IconButton } from './IconButton';
 import { Menu } from './Menu';
 
-const CATEGORIES: { type: CipherType | null; label: string; icon: LucideIcon }[] = [
+/** The item categories, with "All items" first. */
+export const CATEGORIES: { type: CipherType | null; label: string; icon: LucideIcon }[] = [
   { type: null, label: 'All items', icon: LayoutGrid },
   { type: CipherType.Login, label: 'Logins', icon: KeyRound },
   { type: CipherType.SecureNote, label: 'Secure notes', icon: StickyNote },
@@ -49,16 +50,17 @@ export function categoryNoun(type: CipherType | null): string {
 export function ListControls({
   view,
   onChange,
+  sortOnly = false,
 }: {
   view: ListView;
   onChange: (view: ListView) => void;
+  /** Only the sort menu, for the full view, whose sidebar picks the category. */
+  sortOnly?: boolean;
 }) {
   const category = CATEGORIES.find((c) => c.type === view.type) ?? CATEGORIES[0];
   const CategoryIcon = category?.icon ?? LayoutGrid;
-  const { by, descending } = view.sort;
-  const sortLabel = `Sort: ${SORTS.find((s) => s.by === by)?.label ?? 'Title'}, ${
-    DIRECTIONS[by][descending ? 1 : 0]
-  }`;
+
+  if (sortOnly) return <SortMenu view={view} onChange={onChange} />;
 
   return (
     <div class="row list-controls">
@@ -96,57 +98,68 @@ export function ListControls({
         ))}
       </Menu>
       <span class="grow" />
-      <Menu
-        label="Sort by"
-        trigger={(props) => (
-          <IconButton
-            icon={descending ? ArrowDownWideNarrow : ArrowUpNarrowWide}
-            label={sortLabel}
-            {...props}
-          />
-        )}
-      >
-        {
-          <>
-            {SORTS.map((sort) => (
+      <SortMenu view={view} onChange={onChange} />
+    </div>
+  );
+}
+
+/** The sort menu: what the list is sorted by, and which way. */
+function SortMenu({ view, onChange }: { view: ListView; onChange: (view: ListView) => void }) {
+  const { by, descending } = view.sort;
+  const sortLabel = `Sort: ${SORTS.find((s) => s.by === by)?.label ?? 'Title'}, ${
+    DIRECTIONS[by][descending ? 1 : 0]
+  }`;
+  return (
+    <Menu
+      label="Sort by"
+      trigger={(props) => (
+        <IconButton
+          icon={descending ? ArrowDownWideNarrow : ArrowUpNarrowWide}
+          label={sortLabel}
+          {...props}
+        />
+      )}
+    >
+      {
+        <>
+          {SORTS.map((sort) => (
+            <button
+              key={sort.by}
+              type="button"
+              role="menuitemradio"
+              aria-checked={sort.by === by}
+              class="ghost"
+              onClick={() => {
+                if (sort.by === by) return;
+                // Dates read best newest first; titles A to Z.
+                onChange({ ...view, sort: { by: sort.by, descending: sort.by !== 'title' } });
+              }}
+            >
+              <span class="grow">{sort.label}</span>
+              {sort.by === by && <Check class="check" size={14} aria-hidden="true" />}
+            </button>
+          ))}
+          <hr role="separator" />
+          {DIRECTIONS[by].map((label, index) => {
+            const checked = descending === (index === 1);
+            return (
               <button
-                key={sort.by}
+                key={label}
                 type="button"
                 role="menuitemradio"
-                aria-checked={sort.by === by}
+                aria-checked={checked}
                 class="ghost"
                 onClick={() => {
-                  if (sort.by === by) return;
-                  // Dates read best newest first; titles A to Z.
-                  onChange({ ...view, sort: { by: sort.by, descending: sort.by !== 'title' } });
+                  onChange({ ...view, sort: { by, descending: index === 1 } });
                 }}
               >
-                <span class="grow">{sort.label}</span>
-                {sort.by === by && <Check class="check" size={14} aria-hidden="true" />}
+                <span class="grow">{label}</span>
+                {checked && <Check class="check" size={14} aria-hidden="true" />}
               </button>
-            ))}
-            <hr role="separator" />
-            {DIRECTIONS[by].map((label, index) => {
-              const checked = descending === (index === 1);
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={checked}
-                  class="ghost"
-                  onClick={() => {
-                    onChange({ ...view, sort: { by, descending: index === 1 } });
-                  }}
-                >
-                  <span class="grow">{label}</span>
-                  {checked && <Check class="check" size={14} aria-hidden="true" />}
-                </button>
-              );
-            })}
-          </>
-        }
-      </Menu>
-    </div>
+            );
+          })}
+        </>
+      }
+    </Menu>
   );
 }

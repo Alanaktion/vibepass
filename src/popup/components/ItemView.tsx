@@ -5,17 +5,20 @@ import {
   Eye,
   EyeOff,
   Folder as FolderIcon,
+  Maximize2,
   Pencil,
   RotateCcw,
   Star,
   Trash2,
+  X,
 } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
 import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
 import type { CipherDetail, DetailField, FolderSummary } from '../../vault/types';
-import { fillItem, pw, signIn } from '../actions';
+import { fillItem, openFullView, pw, signIn } from '../actions';
+import { isFullView } from '../surface';
 import { usePopup, type PopupContext } from '../context';
 import {
   canFillItem,
@@ -36,10 +39,15 @@ interface Props {
   onEdit: (id: string) => void;
   /** Open another item (a "Sign in with" provider login). */
   onOpen?: (id: string) => void;
+  /**
+   * Shown beside the list in the full view (issue #15): the list keeps the keyboard, so the
+   * arrow keys and Backspace don't close the item, and Back is Close.
+   */
+  embedded?: boolean;
 }
 
 /** Item detail: large title, labeled fields with copy and reveal, websites, notes, files. */
-export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
+export function ItemView({ id, onBack, onEdit, onOpen, embedded = false }: Props) {
   const ctx = usePopup();
   const [item, setItem] = useState<CipherDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +78,17 @@ export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
       const typing =
         e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (document.querySelector('.dialog') || e.target instanceof HTMLSelectElement) return;
-      if (e.key === 'Escape' || (!typing && (e.key === 'ArrowLeft' || e.key === 'Backspace'))) {
+      if (embedded) {
+        // Only from inside the item pane, so Esc in the search box still clears the search.
+        const inPane = e.target instanceof Element && e.target.closest('.screen.item') !== null;
+        if (e.key === 'Escape' && inPane) {
+          e.preventDefault();
+          onBack();
+        }
+      } else if (
+        e.key === 'Escape' ||
+        (!typing && (e.key === 'ArrowLeft' || e.key === 'Backspace'))
+      ) {
         e.preventDefault();
         onBack();
       } else if (!typing && e.key === 'e' && !e.metaKey && !e.ctrlKey && writable) {
@@ -82,7 +100,7 @@ export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
     return () => {
       document.removeEventListener('keydown', onKey);
     };
-  }, [onBack, onEdit, id, writable]);
+  }, [onBack, onEdit, id, writable, embedded]);
 
   const host = item ? displayHost(item.uris) : null;
   const canFill = item ? canFillItem(item.type, ctx.tab, ctx.pageForms) : false;
@@ -90,7 +108,11 @@ export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
   return (
     <main class="screen item">
       <header class="row item-header">
-        <IconButton icon={ArrowLeft} label="Back" onClick={onBack} autoFocus />
+        {embedded ? (
+          <IconButton icon={X} label="Close" onClick={onBack} />
+        ) : (
+          <IconButton icon={ArrowLeft} label="Back" onClick={onBack} autoFocus />
+        )}
         {item && (
           <ItemIcon
             name={item.name}
@@ -98,6 +120,15 @@ export function ItemView({ id, onBack, onEdit, onOpen }: Props) {
           />
         )}
         <h1 class="grow title">{item?.name ?? ''}</h1>
+        {item && !isFullView() && (
+          <IconButton
+            icon={Maximize2}
+            label="Open in full view"
+            onClick={() => {
+              openFullView(ctx, { kind: 'item', id: item.id });
+            }}
+          />
+        )}
         {item && writable && (
           <IconButton
             icon={Pencil}
