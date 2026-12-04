@@ -9,6 +9,36 @@ generate passwords, save new logins, organize folders, and restore items from tr
 The screenshots show the Firefox popup using the disposable compatibility vault.
 [Quick find](store/quick-find.png) · [Login item](store/item.png)
 
+## Privacy policy
+
+The privacy policy for store listings is [docs/PRIVACY.md](https://github.com/Alanaktion/vibepass/blob/main/docs/PRIVACY.md).
+No separate website or gh-pages branch is used: the Chrome Web Store accepts a public GitHub
+link to the policy file, and the repository is public.
+
+## Firefox data collection declaration
+
+The Firefox manifest declares `browser_specific_settings.gecko.data_collection_permissions`
+with `required: ["none"]` (Firefox built-in consent, required for new extensions since
+2025-11-03). That is a deliberate judgement call, not a default:
+
+- Vibepass has no analytics, advertising, or crash reporting, and the developer receives no
+  data from the extension. The encrypted vault syncs to a Bitwarden or Vaultwarden server the
+  user chooses; encryption and decryption happen locally, and no human can read the vault
+  contents from what leaves the browser.
+- Mozilla's definition of transmission covers any data "handled outside of the add-on or the
+  local browser", and the closest taxonomy category for credentials is `authenticationInfo`.
+  Read literally, that would point at `authenticationInfo` instead of `none`, since encrypted
+  credentials do leave the browser to the user's own server. Mozilla has no written answer
+  for the end-to-end-encrypted case.
+- We declare `none` on the zero-knowledge basis above: the recipient is the user's own
+  server, not the developer, and the payload is opaque ciphertext. If a reviewer disagrees,
+  the one-line change is to swap `['none']` for `['authenticationInfo']` in
+  `scripts/manifest.mjs`.
+
+`strict_min_version` stays at `128.0`: with `required: ["none"]` there is no consent prompt
+for Firefox to show, so there is no reason to raise the minimum to 140 (where built-in
+consent exists) for this declaration.
+
 ## Permission justifications
 
 | Access                                   | User action or background work                                                                                                                                                                        |

@@ -16,6 +16,16 @@ describe('manifest', () => {
     expect(manifest.browser_specific_settings).toMatchObject({ gecko: { id: expect.any(String) } });
   });
 
+  it('declares no data collection on Firefox', () => {
+    const manifest = createManifest('firefox', { version: '1.2.3' });
+    expect(manifest.browser_specific_settings).toMatchObject({
+      gecko: { data_collection_permissions: { required: ['none'] } },
+    });
+    expect(
+      createManifest('chrome', { version: '1.2.3' }).browser_specific_settings,
+    ).toBeUndefined();
+  });
+
   it('requests no broad host permissions up front', () => {
     const manifest = createManifest('chrome', { version: '0.0.1' });
     expect(manifest.host_permissions).toBeUndefined();

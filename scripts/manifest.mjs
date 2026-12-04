@@ -95,7 +95,14 @@ export function createManifest(browser, pkg) {
   } else {
     manifest.background = { scripts: ['background.js'], type: 'module' };
     manifest.browser_specific_settings = {
-      gecko: { id: 'vibepass@vibepass.dev', strict_min_version: '128.0' },
+      gecko: {
+        id: 'vibepass@vibepass.dev',
+        strict_min_version: '128.0',
+        // Firefox built-in consent (required for new extensions since 2025-11-03):
+        // the developer collects no data. The encrypted vault syncs to a server the
+        // user chooses, and no human can read it; see docs/REVIEW.md for the reasoning.
+        data_collection_permissions: { required: ['none'] },
+      },
     };
   }
 
