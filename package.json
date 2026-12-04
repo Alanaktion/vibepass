@@ -1,6 +1,6 @@
 {
   "name": "vibepass",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "A keyboard-first browser extension for self-hosted Bitwarden and Vaultwarden servers.",
   "type": "module",
@@ -45,5 +45,8 @@
     "vite": "8.3.8",
     "vitest": "5.1.1"
   },
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "allowScripts": {
+    "fsevents@2.3.3": true
+  }
 }
