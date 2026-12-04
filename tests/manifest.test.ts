@@ -13,7 +13,22 @@ describe('manifest', () => {
   it('uses background scripts and a gecko id on Firefox', () => {
     const manifest = createManifest('firefox', { version: '1.2.3' });
     expect(manifest.background).toEqual({ scripts: ['background.js'], type: 'module' });
-    expect(manifest.browser_specific_settings).toMatchObject({ gecko: { id: expect.any(String) } });
+    // Pinned on purpose: the Firefox ID is permanent once the extension is
+    // first submitted to AMO — a new ID is a new add-on, and existing users
+    // would not receive updates. Use a domain the project controls.
+    expect(manifest.browser_specific_settings).toMatchObject({
+      gecko: { id: 'vibepass@alanaktion.net' },
+    });
+  });
+
+  it('declares no data collection on Firefox', () => {
+    const manifest = createManifest('firefox', { version: '1.2.3' });
+    expect(manifest.browser_specific_settings).toMatchObject({
+      gecko: { data_collection_permissions: { required: ['none'] } },
+    });
+    expect(
+      createManifest('chrome', { version: '1.2.3' }).browser_specific_settings,
+    ).toBeUndefined();
   });
 
   it('requests no broad host permissions up front', () => {
