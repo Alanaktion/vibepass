@@ -20,6 +20,7 @@ import type {
   ItemDraft,
   PasswordHistoryEntry,
   SaveTarget,
+  ScopeView,
   SearchHit,
   ListSort,
   TrashItem,
@@ -188,7 +189,16 @@ export interface SaveItemRequest {
  * usernames only: the password stays in the worker until the user answers.
  */
 export type SavePrompt =
-  | { kind: 'save'; host: string; username: string | null; suggestedName: string }
+  | {
+      kind: 'save';
+      host: string;
+      username: string | null;
+      suggestedName: string;
+      /** Where it will be saved, when that isn't the user's own vault. */
+      destination?: string;
+      /** A login for this site exists in a vault this browser profile hides (issue #13). */
+      hiddenMatch?: boolean;
+    }
   | {
       kind: 'update';
       host: string;
@@ -331,8 +341,18 @@ export interface MessageMap {
   'vault:delete-forever': { request: { id: string }; response: undefined };
   'vault:trash': { request: undefined; response: TrashItem[] };
   'vault:folders': { request: undefined; response: FolderSummary[] };
-  /** Organizations the user can save items to, and their collections they can add to. */
-  'vault:save-targets': { request: undefined; response: SaveTarget[] };
+  /**
+   * Where the editor can save new items: the user's own vault when it is shown, the shown
+   * organizations they can add to (with collections), and the default (issue #13).
+   */
+  'vault:save-targets': {
+    request: undefined;
+    response: { personal: boolean; targets: SaveTarget[]; preferred: ItemOwner | null };
+  };
+  /** Which vaults this browser profile shows and fills from (issue #13). */
+  'vault:scopes': { request: undefined; response: ScopeView };
+  'vault:set-scopes': { request: { enabled: string[] }; response: ScopeView };
+  'vault:dismiss-new-scopes': { request: undefined; response: undefined };
   'folder:create': { request: { name: string }; response: FolderSummary };
   'folder:rename': { request: { id: string; name: string }; response: undefined };
   'folder:delete': { request: { id: string }; response: undefined };
@@ -469,6 +489,9 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:trash',
   'vault:folders',
   'vault:save-targets',
+  'vault:scopes',
+  'vault:set-scopes',
+  'vault:dismiss-new-scopes',
   'folder:create',
   'folder:rename',
   'folder:delete',

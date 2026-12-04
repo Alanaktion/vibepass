@@ -6,6 +6,7 @@ import { verifyPasskeyUser } from './passkey-verification';
  * only through the typed messages in src/shared/messages.ts.
  */
 import { ApiClient } from '../api';
+import { scopeStore } from '../storage/scopes';
 import browser from '../shared/browser';
 import { writeClipboardText } from '../shared/clipboard';
 import { log } from '../shared/log';
@@ -72,6 +73,7 @@ const service = new VaultService(vault, search, {
   },
   writesEnabled: async () => (await settings()).allowEdits,
   generator: generatorStore,
+  scopes: scopeStore,
   pin: pinStore,
   biometric: biometricStore,
   now: () => Date.now(),

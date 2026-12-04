@@ -310,8 +310,16 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     },
     'vault:save-targets': async () => {
       await service.status();
-      return service.saveTargets();
+      const preferred = service.defaultOwner();
+      return {
+        personal: service.personalShown(),
+        targets: service.saveTargets(),
+        preferred,
+      };
     },
+    'vault:scopes': () => service.scopeView(),
+    'vault:set-scopes': ({ enabled }) => service.setScopes(enabled),
+    'vault:dismiss-new-scopes': () => service.dismissNewScopes().then(() => undefined),
     'folder:create': ({ name }) => service.createFolder(name),
     'folder:rename': ({ id, name }) => service.renameFolder(id, name).then(() => undefined),
     'folder:delete': ({ id }) => service.deleteFolder(id).then(() => undefined),

@@ -10,6 +10,7 @@ import type {
   TrashItem,
 } from './types';
 import type { DecryptedVault } from './decrypt';
+import { isCipherInScope } from './scope';
 
 /**
  * In-memory vault state owned by the background worker.
@@ -22,7 +23,13 @@ export class VaultState {
   private userKey: SymmetricKey | null = null;
   private orgKeyMap = new Map<string, SymmetricKey>();
   private rawCiphers = new Map<string, CipherResponse>();
+  /** Every item, in scope or not. */
+  private allCiphers: CipherSummary[] = [];
+  /** The items in scope: what every query sees. */
   private ciphers: CipherSummary[] = [];
+  private allTrash: TrashItem[] = [];
+  /** Enabled vault scopes (issue #13); null shows everything. */
+  private scope: ReadonlySet<string> | null = null;
   private folderList: FolderSummary[] = [];
   private collectionList: CollectionSummary[] = [];
   private organizationList: OrganizationSummary[] = [];
@@ -82,8 +89,30 @@ export class VaultState {
     return this.userKey;
   }
 
+  /** Items in the enabled vault scopes. Everything that lists, searches, or fills uses this. */
   get items(): readonly CipherSummary[] {
     return this.ciphers;
+  }
+
+  /** Every item, including hidden scopes. Only for telling the user something is hidden. */
+  get allItems(): readonly CipherSummary[] {
+    return this.allCiphers;
+  }
+
+  get enabledScopes(): ReadonlySet<string> | null {
+    return this.scope;
+  }
+
+  /** Show only these vault scopes (null: all). Bumps the version so open views reload. */
+  setScope(enabled: ReadonlySet<string> | null): void {
+    this.scope = enabled;
+    this.applyScope();
+    this.version++;
+  }
+
+  private applyScope(): void {
+    this.ciphers = this.allCiphers.filter((item) => isCipherInScope(item, this.scope));
+    this.trashList = this.allTrash.filter((item) => isCipherInScope(item, this.scope));
   }
 
   get folders(): readonly FolderSummary[] {
@@ -106,9 +135,16 @@ export class VaultState {
     return this.orgKeyMap;
   }
 
-  /** The encrypted cipher, for decrypting one item on demand. */
+  /**
+   * The encrypted cipher, for decrypting one item on demand. Items in hidden scopes aren't
+   * returned, so nothing can open, fill, or change them by id.
+   */
   raw(id: string): CipherResponse | null {
-    return this.rawCiphers.get(id) ?? null;
+    const raw = this.rawCiphers.get(id);
+    if (!raw || !isCipherInScope(raw, this.scope)) {
+      return null;
+    }
+    return raw;
   }
 
   summary(id: string): CipherSummary | null {
@@ -133,11 +169,12 @@ export class VaultState {
     if (vault.orgKeys !== this.orgKeyMap) this.zeroOrgKeys();
     this.orgKeyMap = vault.orgKeys;
     this.rawCiphers = vault.raw;
-    this.ciphers = vault.items;
+    this.allCiphers = vault.items;
     this.folderList = vault.folders;
     this.collectionList = vault.collections;
     this.organizationList = vault.organizations;
-    this.trashList = vault.trash;
+    this.allTrash = vault.trash;
+    this.applyScope();
   }
 
   markSynced(at: Date = new Date()): void {
@@ -160,7 +197,9 @@ export class VaultState {
     this.userKey = null;
     this.zeroOrgKeys();
     this.rawCiphers = new Map();
+    this.allCiphers = [];
     this.ciphers = [];
+    this.allTrash = [];
     this.folderList = [];
     this.collectionList = [];
     this.organizationList = [];

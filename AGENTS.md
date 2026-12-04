@@ -188,6 +188,10 @@ These are not style preferences. A change that breaks one is a bug.
 - Passkeys: the page script holds no secrets and only relays; the worker takes the origin from
   the message sender, checks the RP id against it, and signs. Private keys never leave the
   worker. Only trusted clicks or keys in Vibepass's prompt pick or save a passkey.
+- Vault scopes ([ADR 0008](docs/adr/0008-vault-scopes.md)): items in a vault this profile
+  turned off are filtered in `VaultState`, so every query, fill, and write by id misses them.
+  Read items through `items`, `summary`, and `raw`; `allItems` is only for saying something is
+  hidden. Not a security boundary.
 - The save banner gets a submitted password from the page only when the worker says saving is
   on; it waits in worker memory (never on disk) until the user answers, and is dropped on lock.
 - Ask Alan before landing anything risky: changes to crypto, the write path, or permissions.

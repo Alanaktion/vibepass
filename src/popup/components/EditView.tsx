@@ -91,6 +91,8 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   const [restricted, setRestricted] = useState(false);
   const [folders, setFolders] = useState<FolderSummary[]>([]);
   const [targets, setTargets] = useState<SaveTarget[]>([]);
+  /** Whether the user's own vault is shown in this browser, so new items can go there. */
+  const [personal, setPersonal] = useState(true);
   /** Where the item is saved now (null while a new item loads) and where it will be saved. */
   const [savedOwner, setSavedOwner] = useState<ItemOwner | null>(null);
   const [owner, setOwner] = useState<ItemOwner>({ organizationId: null, collectionIds: [] });
@@ -111,7 +113,11 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
     );
     sendMessage('vault:save-targets').then(
       (list) => {
-        if (!cancelled) setTargets(list);
+        if (cancelled) return;
+        setTargets(list.targets);
+        setPersonal(list.personal);
+        // A new item starts in a vault this browser shows (issue #13).
+        if (id === null && list.preferred) setOwner(list.preferred);
       },
       () => undefined,
     );
@@ -527,6 +533,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
           )}
           <OwnerPicker
             targets={targets}
+            personal={personal}
             savedOwner={savedOwner}
             savedOrgName={savedOrgName}
             owner={owner}
@@ -583,6 +590,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
 
 interface OwnerPickerProps {
   targets: SaveTarget[];
+  personal: boolean;
   /** Where an existing item is saved now; null for a new item. */
   savedOwner: ItemOwner | null;
   savedOrgName: string | null;
@@ -595,9 +603,18 @@ interface OwnerPickerProps {
  * collections. A personal item can move into an organization; an organization item stays in
  * its organization, but its collections can change. Hidden for people with no organizations.
  */
-function OwnerPicker({ targets, savedOwner, savedOrgName, owner, onChange }: OwnerPickerProps) {
+function OwnerPicker({
+  targets,
+  personal,
+  savedOwner,
+  savedOrgName,
+  owner,
+  onChange,
+}: OwnerPickerProps) {
   const fixedOrg = savedOwner?.organizationId ?? null;
   if (targets.length === 0 && !fixedOrg) return null;
+  // My vault is offered unless this browser hides it; an item already there keeps it.
+  const offerPersonal = fixedOrg === null && (personal || Boolean(savedOwner));
   const target = targets.find((t) => t.id === owner.organizationId);
   const kept = new Set(savedOwner?.collectionIds ?? []);
   // Collections the user can add to, plus read-only ones the item is already in (shown locked).
@@ -619,7 +636,7 @@ function OwnerPicker({ targets, savedOwner, savedOrgName, owner, onChange }: Own
             onChange({ organizationId, collectionIds: organizationId ? only : [] });
           }}
         >
-          {fixedOrg === null && <option value="">My vault</option>}
+          {offerPersonal && <option value="">My vault</option>}
           {fixedOrg !== null && !targets.some((t) => t.id === fixedOrg) && (
             <option value={fixedOrg}>{savedOrgName ?? 'Organization'}</option>
           )}

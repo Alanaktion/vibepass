@@ -235,6 +235,7 @@ const send = (/** @type {string} */ type, /** @type {unknown} */ payload) =>
 
 try {
   await popup.getByLabel('Server URL', { exact: true }).fill(serverUrl);
+  await popup.getByRole('button', { name: 'Continue' }).click();
   await popup.getByLabel('Email', { exact: true }).fill(email);
   await popup.getByLabel('Master password', { exact: true }).fill(password);
   await popup.getByRole('button', { name: 'Log in' }).click();
