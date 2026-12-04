@@ -73,7 +73,7 @@ src/
     clipboard.ts Clears copied secrets after the timeout
     live-sync.ts Notifications hub (SignalR over WebSocket): pushes trigger a sync; polling stays
   popup/       Preact UI: setup, lock, quick find, item view, editor, generator, folders, trash,
-               settings
+               settings; full/ is the full view's three-pane layout (issue #15)
   content/     Content script: field detection (detect.ts, with Bitwarden's heuristics in
                fields.ts and site maps in autocomplete.ts), card and address forms (forms.ts),
                filling, frames (frame.ts: every frame reports and fills for itself),
@@ -164,8 +164,10 @@ These are not style preferences. A change that breaks one is a bug.
   pages per chain, never a re-prompt item; it submits only with the off-by-default
   `signInWithAutoSubmit` setting (`src/background/sign-in-chain.ts`). Re-prompt items
   need the master password again, once per open popup: the worker keeps the grant in memory for
-  that popup's port only (`src/background/reprompt.ts`) and drops it on close or lock. Content
-  scripts can never hold one.
+  that popup's port only (`src/background/reprompt.ts`) and drops it on close or lock; in a
+  full-view tab the grant also ends after 5 minutes. Content scripts can never hold one.
+- Full view ([ADR 0009](docs/adr/0009-full-view.md)): the popup's page in a tab. It has no
+  current-site context and never fills; the worker refuses a fill aimed at the sender's own tab.
 - `no-console` is an error in `src/`. Use `log` from `src/shared/log.ts` with short static
   messages, and never pass it vault data, keys, or passwords.
 - Keep permissions minimal. Host access to the server is requested at runtime via

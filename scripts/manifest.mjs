@@ -78,6 +78,8 @@ export function createManifest(browser, pkg) {
         suggested_key: { default: 'Ctrl+Shift+L', mac: 'Command+Shift+L' },
         description: 'Fill the best login for this page',
       },
+      // No default key: Chrome takes at most four suggested keys, and the popup has a button.
+      'open-full-view': { description: 'Open the full view' },
     },
     content_security_policy: {
       // 'wasm-unsafe-eval' is required for the Argon2id WASM build. No remote code is ever loaded.

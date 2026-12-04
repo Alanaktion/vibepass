@@ -33,6 +33,12 @@ autofill, and a calm item view. Nothing to migrate.
   screen offers to have a device where you're already logged in (Bitwarden's apps or web vault)
   approve the login instead of typing the master password. Both show the same five-word phrase;
   approve only if they match.
+- **Full view:** the expand button in the popup's bottom bar (or on an item) opens the vault in
+  a tab: categories, folders, and vaults on the left, the list in the middle, and the open item
+  on the right. It stays open while you edit, asks before discarding unsaved changes, and with
+  editing on, lets you check items to favorite, move to a folder, or trash them together. It has
+  no current-site context, so it copies and opens rather than fills. "Open the full view" can
+  get a shortcut in the browser's extension shortcuts.
 - **Fill without the popup:** Ctrl+Shift+L (⌘⇧L) fills the best match for the page. If the
   vault is locked or nothing matches, the popup opens instead.
 - **Cards and identities:** on a checkout or address form, the inline menu lists your cards
@@ -257,7 +263,8 @@ browser only where it must: Chrome uses `background.service_worker`, Firefox use
 - Opening a re-prompted item requires the master password. Its notes are excluded from search.
   The password is asked once per popup: after that, the open popup can reveal, copy, fill, and
   edit protected items until it closes or the vault locks. The grant lives in worker memory,
-  tied to the popup's open connection; the popup never keeps the password. With "Accept my PIN
+  tied to the popup's open connection; the popup never keeps the password. In the full view,
+  which can stay open for days, the grant also ends 5 minutes after the password is entered. With "Accept my PIN
   for items that ask for the master password" on, the PIN answers instead, and wrong PINs count
   toward the same five-try limit as unlocking.
 - PIN unlock uses Bitwarden's construction: the account's KDF (PBKDF2 or Argon2id, salted with

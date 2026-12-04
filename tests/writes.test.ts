@@ -315,3 +315,50 @@ describe('organization writes', () => {
     ).toBe('Items can’t be moved out of an organization');
   });
 });
+
+describe('bulk actions (issue #15)', () => {
+  const ids = fixture.sync.ciphers.filter((c) => !c.deletedDate).map((c) => c.id);
+
+  it('favorites, moves, and trashes many items with one view update', async () => {
+    const { service, server, vault } = await setup();
+    const folder = await service.createFolder('Bulk');
+    const fav = await service.bulk({ action: 'favorite', ids });
+    expect(fav.failed).toEqual([]);
+    expect(ids.every((id) => vault.summary(id)?.favorite)).toBe(true);
+    const moved = await service.bulk({ action: 'move', ids, folderId: folder.id });
+    expect(moved.done.sort()).toEqual([...ids].sort());
+    expect(ids.every((id) => vault.summary(id)?.folderId === folder.id)).toBe(true);
+    // Moving keeps favorites; nothing was re-encrypted.
+    expect(ids.every((id) => vault.summary(id)?.favorite)).toBe(true);
+    expect(server.writes.every((w) => !w.path.endsWith(`/ciphers/${ids[0]!}`))).toBe(true);
+    const trashed = await service.bulk({ action: 'trash', ids });
+    expect(trashed.failed).toEqual([]);
+    expect(ids.every((id) => vault.summary(id) === null)).toBe(true);
+    expect(
+      service
+        .trash()
+        .map((i) => i.id)
+        .sort(),
+    ).toEqual([...ids].sort());
+  });
+
+  it('reports items it could not change and does the rest', async () => {
+    const { service, vault } = await setup();
+    const result = await service.bulk({ action: 'favorite', ids: [loginId, 'missing'] });
+    expect(result.done).toEqual([loginId]);
+    expect(result.failed).toEqual([
+      { id: 'missing', error: 'That item is no longer in your vault' },
+    ]);
+    expect(vault.summary(loginId)?.favorite).toBe(true);
+  });
+
+  it('is a write: refused while editing is off, and checks the folder', async () => {
+    const { service, deps, server } = await setup();
+    expect(await codeOf(service.bulk({ action: 'move', ids, folderId: 'nope' }))).toBe(
+      'That folder no longer exists',
+    );
+    deps.stored.writes = false;
+    expect(await codeOf(service.bulk({ action: 'trash', ids }))).toBe('writes-off');
+    expect(server.writes).toEqual([]);
+  });
+});

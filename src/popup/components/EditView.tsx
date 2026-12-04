@@ -18,6 +18,7 @@ import {
 } from '../../vault/types';
 import { pw } from '../actions';
 import { usePopup } from '../context';
+import { trackUnsaved } from '../unsaved';
 import { errorMessage, hasMod, modLabel, withReprompt } from '../lib';
 import { CardFields, IdentityFields, SecretInput } from './DetailsEditor';
 import { IconButton } from './IconButton';
@@ -102,6 +103,9 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const dirtyRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
+
+  // The full view asks before leaving or closing the tab with unsaved changes (issue #15).
+  useEffect(() => trackUnsaved(() => dirtyRef.current), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,6 +197,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
 
   async function cancel() {
     if (dirtyRef.current && !(await ctx.confirm('Discard your changes?', 'Discard'))) return;
+    dirtyRef.current = false;
     onCancel();
   }
 

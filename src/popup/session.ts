@@ -5,7 +5,8 @@
  * closes (the port disconnects) or the vault locks. See src/background/reprompt.ts.
  */
 import browser from '../shared/browser';
-import { POPUP_PORT_PREFIX } from '../shared/messages';
+import { FULL_VIEW_PORT_PREFIX, POPUP_PORT_PREFIX } from '../shared/messages';
+import { isFullView } from './surface';
 
 /** Chrome stops an idle worker after 30 seconds, which would end the grant early. */
 const KEEP_ALIVE_MS = 20_000;
@@ -25,7 +26,8 @@ export function startPopupSession(): void {
   const id = randomId();
   let port: ReturnType<typeof browser.runtime.connect>;
   try {
-    port = browser.runtime.connect({ name: POPUP_PORT_PREFIX + id });
+    const prefix = isFullView() ? FULL_VIEW_PORT_PREFIX : POPUP_PORT_PREFIX;
+    port = browser.runtime.connect({ name: prefix + id });
   } catch {
     return;
   }

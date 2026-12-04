@@ -207,6 +207,9 @@ try {
       await send('vault:login', { serverUrl, email: tfaEmail, masterPassword: password })
     );
     check('two-step login asks for a code', first.code === 'two-factor-required');
+    // Vaultwarden refuses a code from a time step it already accepted, and seeding the account
+    // used this step's code to turn two-step login on. Wait for the next 30-second step.
+    await new Promise((resolve) => setTimeout(resolve, 30_000 - (Date.now() % 30_000) + 1_000));
     const code = (await generateTotp(tfaSecret, Date.now())).code;
     const second = /** @type {any} */ (
       await send('vault:login', {

@@ -15,6 +15,7 @@ import {
   type ResumeBiometric,
 } from './biometric';
 import browser from '../shared/browser';
+import type { openFullView } from './full-view';
 import { fromBase64, toBase64 } from '../crypto';
 
 export interface BackgroundContext {
@@ -30,6 +31,8 @@ export interface BackgroundContext {
   };
   /** Open the toolbar popup, for the inline menu's "unlock" row. */
   openPopup?: () => Promise<void>;
+  /** Open the full view in a tab (issue #15). */
+  openFullView?: typeof openFullView;
   /** Run Touch ID or Windows Hello in an extension window (Chrome and Edge only). */
   biometric?: typeof askBiometric;
   /** Picks the unlock passkey's relying party (tests replace the permission check). */
@@ -46,6 +49,11 @@ function topFrameTab(sender: Runtime.MessageSender): { tabId: number; url: strin
     throw new Error('Untrusted sender');
   }
   return { tabId, url: sender.url };
+}
+
+/** The full view (issue #15) runs in a tab; it must never fill into itself. */
+function notOwnTab(tabId: number, sender: Runtime.MessageSender): void {
+  if (sender.tab?.id === tabId) throw new Error('Vibepass can’t fill its own page');
 }
 
 /** Opening the popup checks for vault changes, at most this often. */
@@ -186,7 +194,10 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:attachment': ({ id, attachmentId, ...auth }) =>
       service.attachment(id, attachmentId, auth),
 
-    'autofill:fill': (request) => need(ctx.autofill, 'Autofill').fill(request),
+    'autofill:fill': (request, sender) => {
+      notOwnTab(request.tabId, sender);
+      return need(ctx.autofill, 'Autofill').fill(request);
+    },
     'autofill:inspect': async ({ tabId }) => {
       const fields = await need(ctx.autofill, 'Autofill').inspectTab(tabId);
       // A content script from before an update may not report card and address forms.
@@ -255,7 +266,10 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const autofill = need(ctx.autofill, 'Autofill');
       return { prompt: autofill.pendingPrompt(tabId, url), offer: await autofill.offersToSave() };
     },
-    'autofill:sign-in': (request) => need(ctx.autofill, 'Autofill').signIn(request),
+    'autofill:sign-in': (request, sender) => {
+      if (request.tabId !== undefined) notOwnTab(request.tabId, sender);
+      return need(ctx.autofill, 'Autofill').signIn(request);
+    },
     'autofill:provider-click': async ({ provider }, sender) => {
       const { tabId, url } = topFrameTab(sender);
       await need(ctx.autofill, 'Autofill').providerClicked(tabId, url, provider);
@@ -298,6 +312,7 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:save': async (request) => ({ id: await service.saveItem(request) }),
     'vault:organize': ({ id, ...patch }) => service.organize(id, patch).then(() => undefined),
     'vault:trash-item': ({ id }) => service.trashItem(id).then(() => undefined),
+    'vault:bulk': (request) => service.bulk(request),
     'vault:restore': ({ id }) => service.restoreItem(id).then(() => undefined),
     'vault:delete-forever': ({ id }) => service.deleteItem(id).then(() => undefined),
     'vault:trash': async () => {
@@ -334,6 +349,10 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       need(ctx.clipboard, 'Clipboard')
         .scheduleClear()
         .then(() => undefined),
+    'ui:open-full': async ({ target }) => {
+      await need(ctx.openFullView, 'Full view')(target === undefined ? {} : { target });
+      return undefined;
+    },
     'settings:get': () => need(ctx.settings, 'Settings').load(),
     'settings:set': (patch) => need(ctx.settings, 'Settings').save(patch),
   };

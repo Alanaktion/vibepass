@@ -49,6 +49,8 @@ import {
   type PinOptions,
   type SaveItemRequest,
   type VaultStatus,
+  type BulkRequest,
+  type BulkResult,
 } from '../shared/messages';
 import type { PinDeps, PinEnvelope, PinRecord } from '../storage/pin';
 import type { BiometricDeps, BiometricRecord } from '../storage/biometric';
@@ -221,6 +223,11 @@ export interface FillData {
  * operations so the handlers stay thin, and restores the unlocked state after an MV3 worker
  * restart.
  */
+/** Most items one bulk action may change (issue #15). */
+const BULK_MAX = 1000;
+/** Server calls a bulk action runs at once. */
+const BULK_PARALLEL = 4;
+
 export class VaultService {
   private readonly ready: Promise<void>;
   private generation = 0;
@@ -235,7 +242,7 @@ export class VaultService {
 
   private session: UnlockedSession | null = null;
   /** Popup sessions that already passed the master password re-prompt. */
-  readonly grants = new RepromptGrants();
+  readonly grants = new RepromptGrants(() => this.deps.now());
   private syncing: Promise<void> | null = null;
   /** A token refresh in flight: live sync and a sync often need one at the same moment. */
   private refreshing: { key: SymmetricKey; token: Promise<string> } | null = null;
@@ -2004,6 +2011,65 @@ export class VaultService {
     });
     // Some servers answer the partial update with a thin copy; keep what it leaves out.
     await this.applyCipher(account, { ...raw, ...saved, folderId, favorite: saved.favorite });
+  }
+
+  /**
+   * The full view's bulk actions (issue #15): trash, favorite, or move to a folder. Each item
+   * uses the same server call as the one-item action, so nothing is re-encrypted; the changes
+   * are shown together at the end. Items that fail are reported and the rest go ahead.
+   */
+  async bulk(request: BulkRequest): Promise<BulkResult> {
+    const { api, account } = await this.writer();
+    const ids = [...new Set(request.ids.filter((id) => typeof id === 'string'))];
+    if (ids.length > BULK_MAX) throw new Error(`Choose at most ${String(BULK_MAX)} items at once`);
+    const { action } = request;
+    const folderId = action === 'move' ? request.folderId : undefined;
+    if (folderId && !this.vault.folders.some((f) => f.id === folderId)) {
+      throw new Error('That folder no longer exists');
+    }
+    const updates: CipherResponse[] = [];
+    const failed: BulkResult['failed'] = [];
+    const deletedDate = new Date(this.deps.now()).toISOString();
+    const one = async (id: string): Promise<void> => {
+      const raw = this.vault.raw(id);
+      try {
+        if (!raw || raw.deletedDate) throw new Error('That item is no longer in your vault');
+        if (action === 'trash') {
+          if (raw.edit === false) throw new Error('You can’t delete this item');
+          await api.softDeleteCipher(id);
+          updates.push({ ...raw, deletedDate });
+          return;
+        }
+        const nextFolder = folderId === undefined ? raw.folderId : folderId;
+        const favorite = action === 'move' ? raw.favorite : action === 'favorite';
+        if (nextFolder === raw.folderId && favorite === raw.favorite) {
+          updates.push(raw);
+          return;
+        }
+        const saved = await api.updateCipherPartial(id, { folderId: nextFolder, favorite });
+        updates.push({ ...raw, ...saved, folderId: nextFolder, favorite: saved.favorite });
+      } catch (error) {
+        failed.push({ id, error: error instanceof Error ? error.message : 'Could not change' });
+      }
+    };
+    // A few at a time: quicker than one by one, without flooding a small server.
+    const queue = [...ids];
+    const workers = Array.from({ length: Math.min(BULK_PARALLEL, queue.length) }, async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) await one(id);
+    });
+    await Promise.all(workers);
+    if (updates.length > 0) {
+      const byId = new Map(updates.map((u) => [u.id, u]));
+      await this.applyChange(account, (sync) => ({
+        ...sync,
+        ciphers: sync.ciphers.map((c) => {
+          const update = byId.get(c.id);
+          return update ? { ...c, ...update } : c;
+        }),
+      }));
+    }
+    const failedIds = new Set(failed.map((f) => f.id));
+    return { done: ids.filter((id) => !failedIds.has(id)), failed };
   }
 
   /** Move an item to the trash; it can be restored from there. */

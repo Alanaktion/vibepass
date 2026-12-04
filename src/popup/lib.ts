@@ -1,4 +1,5 @@
 import browser from '../shared/browser';
+import { fullView } from './surface';
 import { CipherType } from '../vault/types';
 import { isCodedError } from '../shared/errors';
 import { sendMessage } from '../shared/messaging';
@@ -47,8 +48,12 @@ export interface ActiveTab {
   url: string | undefined;
 }
 
-/** The tab the popup was opened over. activeTab grants its URL for this gesture. */
+/**
+ * The tab the popup was opened over. activeTab grants its URL for this gesture. The full view
+ * has none (issue #15): whatever tab is active, it shows the whole vault and never fills.
+ */
 export async function activeTab(): Promise<ActiveTab | null> {
+  if (fullView) return null;
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (tab?.id === undefined) return null;

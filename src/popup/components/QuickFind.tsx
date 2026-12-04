@@ -1,4 +1,4 @@
-import { KeyRound, Lock, RefreshCw, Search, Settings, Star, X } from 'lucide-preact';
+import { KeyRound, Lock, Maximize2, RefreshCw, Search, Settings, Star, X } from 'lucide-preact';
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
@@ -6,7 +6,8 @@ import type { ListView } from '../../storage/list-view';
 import type { NewItemType } from '../../vault/draft';
 import { displayHost } from '../../vault/uri';
 import { CipherType, type ListSortKey, type SearchHit } from '../../vault/types';
-import { copyField, fillItem, signIn } from '../actions';
+import { copyField, fillItem, openFullView, signIn } from '../actions';
+import { isFullView } from '../surface';
 import { usePopup } from '../context';
 import { canFillItem, hasMod, iconUrl, modLabel } from '../lib';
 import { ItemIcon } from './Dialogs';
@@ -338,6 +339,15 @@ export function QuickFind({
         >
           ↵ fill · ⇧↵ open · {mod}C copy
         </span>
+        {!isFullView() && (
+          <IconButton
+            icon={Maximize2}
+            label="Open full view"
+            onClick={() => {
+              openFullView(ctx);
+            }}
+          />
+        )}
         <IconButton icon={Settings} label="Settings" onClick={onSettings} />
         <IconButton
           icon={Lock}

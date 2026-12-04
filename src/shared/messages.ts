@@ -5,6 +5,7 @@
  * what it needs through these messages, so decrypted data only crosses the boundary on demand,
  * for the one item the user acted on.
  */
+import type { FullViewTarget } from './full-view';
 import type { LoginChallenge, TwoFactorProvider } from '../api/types';
 import type { TwoFactorDetails } from '../api/client';
 import type { StoredGeneratorOptions } from '../storage/generator';
@@ -113,12 +114,25 @@ export interface LoginRequest {
  */
 /** Name prefix of the port an open popup keeps to the worker; the rest is its session id. */
 export const POPUP_PORT_PREFIX = 'vibepass-popup:';
+/** The same for a full-view tab (issue #15), whose grants end after a few minutes. */
+export const FULL_VIEW_PORT_PREFIX = 'vibepass-full:';
 
 export interface RepromptFields {
   masterPassword?: string;
   /** The PIN instead of the master password, when the user turned that on. */
   pin?: string;
   session?: string;
+}
+
+/** A bulk action on many items (issue #15). Trash moves items to the trash, as one would. */
+export type BulkRequest =
+  | { action: 'trash' | 'favorite' | 'unfavorite'; ids: string[] }
+  | { action: 'move'; ids: string[]; folderId: string | null };
+
+/** Which items a bulk action changed, and why the others failed (never secrets). */
+export interface BulkResult {
+  done: string[];
+  failed: { id: string; error: string }[];
 }
 
 export interface FillResult {
@@ -337,6 +351,8 @@ export interface MessageMap {
     response: undefined;
   };
   'vault:trash-item': { request: { id: string }; response: undefined };
+  /** Trash, favorite, or move many items at once, from the full view (issue #15). */
+  'vault:bulk': { request: BulkRequest; response: BulkResult };
   'vault:restore': { request: { id: string }; response: undefined };
   'vault:delete-forever': { request: { id: string }; response: undefined };
   'vault:trash': { request: undefined; response: TrashItem[] };
@@ -432,6 +448,8 @@ export interface MessageMap {
     response: AttestationJson;
   };
   'clipboard:copied': { request: undefined; response: undefined };
+  /** Open the full view in a tab (issue #15), optionally on an item or page. */
+  'ui:open-full': { request: { target?: FullViewTarget }; response: undefined };
   'settings:get': { request: undefined; response: Settings };
   'settings:set': { request: Partial<Settings>; response: Settings };
 }
@@ -484,6 +502,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:save',
   'vault:organize',
   'vault:trash-item',
+  'vault:bulk',
   'vault:restore',
   'vault:delete-forever',
   'vault:trash',
@@ -518,6 +537,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'passkey:create-options',
   'passkey:create',
   'clipboard:copied',
+  'ui:open-full',
   'settings:get',
   'settings:set',
 ];

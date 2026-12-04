@@ -1,10 +1,12 @@
 import { isCodedError } from '../shared/errors';
 import type { RepromptFields } from '../shared/messages';
 import { sendMessage } from '../shared/messaging';
+import type { FullViewTarget } from '../shared/full-view';
 import type { CipherSummary } from '../vault/types';
 import type { PopupContext } from './context';
 import { copyText, errorMessage, withReprompt, type RepromptAnswer } from './lib';
 import { popupSession } from './session';
+import { closePopup } from './surface';
 
 export type CopyWhat = 'username' | 'password' | 'totp';
 
@@ -115,11 +117,9 @@ export async function fillItem(ctx: PopupContext, id: string, provider?: string)
     if (!result) return false;
     if (result.copiedTotp) {
       ctx.toast(`Filled · one-time password copied${clearNote(ctx)}`);
-      setTimeout(() => {
-        window.close();
-      }, 900);
+      setTimeout(closePopup, 900);
     } else {
-      window.close();
+      closePopup();
     }
     return true;
   } catch (error) {
@@ -140,10 +140,20 @@ export async function signIn(ctx: PopupContext, id: string, provider?: string): 
       ...(ctx.tab ? { tabId: ctx.tab.id } : {}),
       ...(provider === undefined ? {} : { provider }),
     });
-    window.close();
+    closePopup();
     return true;
   } catch (error) {
     ctx.toast(errorMessage(error, 'Could not sign in'));
     return false;
   }
+}
+
+/** Open the full view in a tab (issue #15), optionally on an item or page; closes the popup. */
+export function openFullView(ctx: PopupContext, target?: FullViewTarget): void {
+  sendMessage('ui:open-full', target === undefined ? {} : { target }).then(
+    closePopup,
+    (error: unknown) => {
+      ctx.toast(errorMessage(error, 'Could not open the full view'));
+    },
+  );
 }
