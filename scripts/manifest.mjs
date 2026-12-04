@@ -96,7 +96,7 @@ export function createManifest(browser, pkg) {
     manifest.background = { scripts: ['background.js'], type: 'module' };
     manifest.browser_specific_settings = {
       gecko: {
-        id: 'vibepass@vibepass.dev',
+        id: 'vibepass@alanaktion.net',
         strict_min_version: '128.0',
         // Firefox built-in consent (required for new extensions since 2025-11-03):
         // the developer collects no data. The encrypted vault syncs to a server the
