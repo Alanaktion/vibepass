@@ -3,11 +3,14 @@ import { BiometricWindow } from './BiometricWindow';
 import { render } from 'preact';
 import { App } from './App';
 import { startPopupSession } from './session';
+import { isFullView } from './surface';
 
 const params = new URLSearchParams(location.search);
 const verification = params.get('verify');
 const biometric = params.get('biometric');
 if (!verification && !biometric) startPopupSession();
+// The full view (issue #15) fills the tab instead of the popup's fixed size.
+if (isFullView()) document.documentElement.classList.add('full');
 const root = document.getElementById('app');
 if (root) {
   render(

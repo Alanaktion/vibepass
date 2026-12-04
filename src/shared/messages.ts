@@ -5,6 +5,7 @@
  * what it needs through these messages, so decrypted data only crosses the boundary on demand,
  * for the one item the user acted on.
  */
+import type { FullViewTarget } from './full-view';
 import type { LoginChallenge, TwoFactorProvider } from '../api/types';
 import type { TwoFactorDetails } from '../api/client';
 import type { StoredGeneratorOptions } from '../storage/generator';
@@ -113,6 +114,8 @@ export interface LoginRequest {
  */
 /** Name prefix of the port an open popup keeps to the worker; the rest is its session id. */
 export const POPUP_PORT_PREFIX = 'vibepass-popup:';
+/** The same for a full-view tab (issue #15), whose grants end after a few minutes. */
+export const FULL_VIEW_PORT_PREFIX = 'vibepass-full:';
 
 export interface RepromptFields {
   masterPassword?: string;
@@ -432,6 +435,8 @@ export interface MessageMap {
     response: AttestationJson;
   };
   'clipboard:copied': { request: undefined; response: undefined };
+  /** Open the full view in a tab (issue #15), optionally on an item or page. */
+  'ui:open-full': { request: { target?: FullViewTarget }; response: undefined };
   'settings:get': { request: undefined; response: Settings };
   'settings:set': { request: Partial<Settings>; response: Settings };
 }
@@ -518,6 +523,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'passkey:create-options',
   'passkey:create',
   'clipboard:copied',
+  'ui:open-full',
   'settings:get',
   'settings:set',
 ];

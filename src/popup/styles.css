@@ -53,6 +53,23 @@ body {
   line-height: 1.35;
 }
 
+/* The full view (issue #15) is the same page in a tab: fill the window instead. */
+html.full,
+html.full body {
+  height: 100%;
+}
+
+html.full body {
+  width: auto;
+}
+
+html.full #app {
+  height: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  border-inline: 1px solid var(--border);
+}
+
 /* Chrome applies its default page zoom to the popup but caps the popup at 600 device pixels,
    so at 125% the viewport is only 480px tall. Fit the viewport rather than the 580px body,
    or the bottom bar is clipped off. */

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import browser from '../../shared/browser';
 import { usePopup } from '../context';
 import { errorMessage, isMac } from '../lib';
+import { closePopup } from '../surface';
 import { Keys, SettingsGroup } from './SettingsControls';
 
 export interface BrowserShortcut {
@@ -57,7 +58,7 @@ async function openShortcutSettings(): Promise<void> {
     // Edge and other Chromium browsers map chrome:// to their own pages.
     await browser.tabs.create({ url: 'chrome://extensions/shortcuts' });
   }
-  window.close();
+  closePopup();
 }
 
 interface KeyHint {

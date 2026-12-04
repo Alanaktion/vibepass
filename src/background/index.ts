@@ -34,6 +34,7 @@ import { createPasskeys } from './passkeys';
 import { AUTO_LOCK_ALARM, createAutoLock } from './autolock';
 import { CLIPBOARD_ALARM, createClipboard } from './clipboard';
 import { createHandlers, finishBiometricFor } from './handlers';
+import { openFullView } from './full-view';
 import { listenForPopups } from './reprompt';
 import { createLiveSync, openWebSocket } from './live-sync';
 import { createRouter } from './router';
@@ -42,6 +43,7 @@ import { VaultService } from './service';
 const SYNC_ALARM = 'vibepass:sync';
 const SYNC_PERIOD_MINUTES = 5;
 const FILL_COMMAND = 'fill-login';
+const FULL_VIEW_COMMAND = 'open-full-view';
 
 // Settings are read often (every clipboard copy and idle event), so keep a copy in memory.
 let settingsCache: Promise<Settings> = loadSettings().catch(() => DEFAULT_SETTINGS);
@@ -193,6 +195,7 @@ const route = createRouter(
     clipboard,
     settings: { load: settings, save: saveSettings },
     openPopup: () => browser.action.openPopup(),
+    openFullView,
     biometric: askBiometric,
   }),
   browser.runtime.id,
@@ -256,6 +259,12 @@ browser.alarms.onAlarm.addListener((alarm) => {
 });
 
 browser.commands.onCommand.addListener((command, tab) => {
+  if (command === FULL_VIEW_COMMAND) {
+    void openFullView().catch(() => {
+      log.warn('could not open the full view');
+    });
+    return;
+  }
   if (command !== FILL_COMMAND) return;
   void (async () => {
     const tabId =

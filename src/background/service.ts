@@ -235,7 +235,7 @@ export class VaultService {
 
   private session: UnlockedSession | null = null;
   /** Popup sessions that already passed the master password re-prompt. */
-  readonly grants = new RepromptGrants();
+  readonly grants = new RepromptGrants(() => this.deps.now());
   private syncing: Promise<void> | null = null;
   /** A token refresh in flight: live sync and a sync often need one at the same moment. */
   private refreshing: { key: SymmetricKey; token: Promise<string> } | null = null;
