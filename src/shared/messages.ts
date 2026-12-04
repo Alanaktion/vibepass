@@ -124,6 +124,17 @@ export interface RepromptFields {
   session?: string;
 }
 
+/** A bulk action on many items (issue #15). Trash moves items to the trash, as one would. */
+export type BulkRequest =
+  | { action: 'trash' | 'favorite' | 'unfavorite'; ids: string[] }
+  | { action: 'move'; ids: string[]; folderId: string | null };
+
+/** Which items a bulk action changed, and why the others failed (never secrets). */
+export interface BulkResult {
+  done: string[];
+  failed: { id: string; error: string }[];
+}
+
 export interface FillResult {
   /** Which fields were filled: 'username', 'password', 'totp', or card and identity keys. */
   filled: string[];
@@ -340,6 +351,8 @@ export interface MessageMap {
     response: undefined;
   };
   'vault:trash-item': { request: { id: string }; response: undefined };
+  /** Trash, favorite, or move many items at once, from the full view (issue #15). */
+  'vault:bulk': { request: BulkRequest; response: BulkResult };
   'vault:restore': { request: { id: string }; response: undefined };
   'vault:delete-forever': { request: { id: string }; response: undefined };
   'vault:trash': { request: undefined; response: TrashItem[] };
@@ -489,6 +502,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:save',
   'vault:organize',
   'vault:trash-item',
+  'vault:bulk',
   'vault:restore',
   'vault:delete-forever',
   'vault:trash',

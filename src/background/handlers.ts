@@ -312,6 +312,7 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:save': async (request) => ({ id: await service.saveItem(request) }),
     'vault:organize': ({ id, ...patch }) => service.organize(id, patch).then(() => undefined),
     'vault:trash-item': ({ id }) => service.trashItem(id).then(() => undefined),
+    'vault:bulk': (request) => service.bulk(request),
     'vault:restore': ({ id }) => service.restoreItem(id).then(() => undefined),
     'vault:delete-forever': ({ id }) => service.deleteItem(id).then(() => undefined),
     'vault:trash': async () => {
