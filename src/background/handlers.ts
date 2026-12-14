@@ -1,5 +1,6 @@
 import { log } from '../shared/log';
 import { passwordRulesFor } from '../vault/site-data';
+import { isScopeId } from '../vault/scope';
 import type { SearchIndex } from '../search';
 import type { Runtime } from '../shared/browser';
 import type { Settings } from '../storage/settings';
@@ -178,13 +179,16 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:logout': () => service.logout(),
     'vault:sync': () => service.sync(),
 
-    'vault:search': async ({ query, url, formTypes, type, sort }) => {
+    'vault:search': async ({ query, url, formTypes, type, favorites, folderId, scope, sort }) => {
       await service.status();
       if (!vault.isUnlocked) return [];
       return search.search(query, {
         ...(url === undefined ? {} : { url }),
         ...(formTypes === undefined ? {} : { formTypes }),
         ...(type === undefined ? {} : { type }),
+        ...(favorites === true ? { favorites } : {}),
+        ...(folderId === undefined ? {} : { folderId }),
+        ...(scope !== undefined && isScopeId(scope) ? { vault: scope } : {}),
         ...(sort === undefined ? {} : { sort }),
       });
     },

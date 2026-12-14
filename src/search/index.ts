@@ -8,6 +8,7 @@
 import MiniSearch from 'minisearch';
 import { clearMatchCache, matchScore, parseUri, savedDomain } from '../vault/match';
 import { sharedCredentialDomains } from '../vault/site-data';
+import { scopesOf, type ScopeId } from '../vault/scope';
 import type { CipherSummary, CipherType, ListSort, SearchHit } from '../vault/types';
 
 export interface SearchOptions {
@@ -20,6 +21,12 @@ export interface SearchOptions {
   formTypes?: readonly CipherType[];
   /** Only items of this type. */
   type?: CipherType;
+  /** Only favorites. */
+  favorites?: boolean;
+  /** Only items in this folder; `null` is items in no folder. */
+  folderId?: string | null;
+  /** Only items in this vault: `personal` or `org:<id>`, as in vault scopes. */
+  vault?: ScopeId;
   /**
    * List order. Title (the default) lists favorites first, then by name, and keeps search
    * results by relevance; a date sort orders search results by date too. Items suggested for
@@ -160,7 +167,13 @@ export function createSearchIndex(): SearchIndex {
 
       const formTypes = needle === '' ? (options.formTypes ?? []) : [];
       const type = options.type;
-      const inType = (item: CipherSummary) => type === undefined || item.type === type;
+      const { favorites, folderId, vault } = options;
+      // Filters apply before the limit, so a narrow filter still finds items past the first page.
+      const inType = (item: CipherSummary) =>
+        (type === undefined || item.type === type) &&
+        (favorites !== true || item.favorite) &&
+        (folderId === undefined || item.folderId === folderId) &&
+        (vault === undefined || scopesOf(item).includes(vault));
       const sort = options.sort;
       let scored: { item: CipherSummary; score: number }[];
       if (needle === '') {

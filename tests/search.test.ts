@@ -131,6 +131,36 @@ describe('quick find', () => {
     });
   });
 
+  describe('vault, folder, and favorites filters', () => {
+    // 60 personal items sort before the org's, so the org's are past the first page of all items.
+    const personal = Array.from({ length: 60 }, (_, i) =>
+      item(`p${String(i)}`, `Aardvark ${String(i)}`, '', i === 59 ? { folderId: 'f1' } : {}),
+    );
+    const org = [
+      item('o1', 'Zebra', 'https://zebra.test', { organizationId: 'org1', collectionIds: ['c1'] }),
+      item('o2', 'Zulu', '', { organizationId: 'org1', favorite: true }),
+    ];
+    const index = createSearchIndex();
+    index.replaceAll([...personal, ...org]);
+    const ids = (hits: { id: string }[]) => hits.map((h) => h.id);
+
+    it('lists an organization past the first page of all items', () => {
+      expect(ids(index.search('')).some((id) => id.startsWith('o'))).toBe(true); // favorite o2
+      expect(ids(index.search('')).includes('o1')).toBe(false);
+      expect(ids(index.search('', { vault: 'org:org1' }))).toEqual(['o2', 'o1']);
+      expect(ids(index.search('ze', { vault: 'org:org1' }))).toEqual(['o1']);
+      expect(index.search('', { vault: 'org:other' })).toEqual([]);
+      const mine = index.search('', { vault: 'personal' });
+      expect(mine.every((h) => h.organizationId === null)).toBe(true);
+    });
+
+    it('lists a folder or favorites past the first page', () => {
+      expect(ids(index.search('', { folderId: 'f1' }))).toEqual(['p59']);
+      expect(index.search('', { folderId: null }).some((h) => h.id === 'p59')).toBe(false);
+      expect(ids(index.search('', { favorites: true }))).toEqual(['o2']);
+    });
+  });
+
   it('matches name, username, and website by prefix, case-insensitively', () => {
     const index = createSearchIndex();
     index.replaceAll(items);

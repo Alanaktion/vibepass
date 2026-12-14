@@ -326,13 +326,18 @@ export interface MessageMap {
   'vault:search': {
     /**
      * `formTypes`: the page has a card or address form, so those items come first. `type` shows
-     * only items of that type; `sort` orders the list (suggestions for the page stay first).
+     * only items of that type; `favorites`, `folderId` (`null` for no folder), and `scope`
+     * (`personal` or `org:<id>`) narrow it further. `sort` orders the list (suggestions for the
+     * page stay first).
      */
     request: {
       query: string;
       url?: string;
       formTypes?: CipherType[];
       type?: CipherType;
+      favorites?: boolean;
+      folderId?: string | null;
+      scope?: string;
       sort?: ListSort;
     };
     response: SearchHit[];

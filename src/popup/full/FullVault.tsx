@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useState } from 'preact/hooks';
 import { fullViewQuery, parseFullView, type FullViewTarget } from '../../shared/full-view';
 import type { BulkRequest } from '../../shared/messages';
 import { sendMessage } from '../../shared/messaging';
@@ -64,19 +64,22 @@ function targetOf(detail: Detail): FullViewTarget {
   }
 }
 
-function matches(filter: Filter, item: SearchHit): boolean {
+/**
+ * The search request's filter fields. The worker filters before it caps the list, so a folder or
+ * vault with items past the first page of all items still lists them.
+ */
+function filterRequest(filter: Filter) {
   switch (filter.kind) {
     case 'all':
+      return {};
     case 'type':
-      return true;
+      return { type: filter.type };
     case 'favorites':
-      return item.favorite;
+      return { favorites: true };
     case 'folder':
-      return item.folderId === filter.id;
+      return { folderId: filter.id };
     case 'vault':
-      return filter.id === 'personal'
-        ? item.organizationId === null
-        : `org:${item.organizationId ?? ''}` === filter.id;
+      return { scope: filter.id };
   }
 }
 
@@ -96,7 +99,7 @@ export function FullVault({ listView, onListView, onSettings }: Props) {
   const { status, settings } = ctx;
   const [filter, setFilter] = useState<Filter>({ kind: 'all' });
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchHit[]>([]);
+  const [shown, setResults] = useState<SearchHit[]>([]);
   const [detail, setDetail] = useState<Detail>(initialDetail);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [folders, setFolders] = useState<FolderSummary[]>([]);
@@ -111,7 +114,7 @@ export function FullVault({ listView, onListView, onSettings }: Props) {
     let cancelled = false;
     sendMessage('vault:search', {
       query,
-      ...(filter.kind === 'type' ? { type: filter.type } : {}),
+      ...filterRequest(filter),
       sort: listView.sort,
     }).then(
       (items) => {
@@ -135,8 +138,6 @@ export function FullVault({ listView, onListView, onSettings }: Props) {
       () => undefined,
     );
   }, [status.version]);
-
-  const shown = useMemo(() => results.filter((item) => matches(filter, item)), [results, filter]);
 
   // Selection is of what's shown: items filtered out or gone from the vault drop out of it.
   useEffect(() => {

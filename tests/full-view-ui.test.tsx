@@ -68,6 +68,7 @@ const ITEMS = [
   hit('a', 'Alpha'),
   hit('b', 'Bravo', { folderId: 'f1', favorite: true }),
   hit('c', 'Charlie'),
+  hit('d', 'Delta', { organizationId: 'org1', collectionIds: ['c1'] }),
 ];
 
 type Responder = (payload: unknown) => Envelope<unknown>;
@@ -77,7 +78,18 @@ function backend(overrides: Partial<Record<MessageType, Responder>> = {}) {
   const defaults: Partial<Record<MessageType, Responder>> = {
     'vault:status': () => ({ ok: true, data: status }),
     'settings:get': () => ({ ok: true, data: { ...DEFAULT_SETTINGS, allowEdits: true } }),
-    'vault:search': () => ({ ok: true, data: ITEMS }),
+    // Filters like the worker does, so the test sees what the request asked for.
+    'vault:search': (p) => {
+      const { folderId, scope } = p as { folderId?: string | null; scope?: string };
+      return {
+        ok: true,
+        data: ITEMS.filter(
+          (i) =>
+            (folderId === undefined || i.folderId === folderId) &&
+            (scope === undefined || `org:${i.organizationId ?? ''}` === scope),
+        ),
+      };
+    },
     'vault:item': (p) => {
       const id = (p as { id: string }).id;
       return { ok: true, data: detail(id, ITEMS.find((i) => i.id === id)?.name ?? id) };
@@ -169,6 +181,31 @@ describe('full view', () => {
     expect(location.search).toBe('?full=1&view=item&id=b');
   });
 
+  it("asks the worker for an organization's items when filtering to it", async () => {
+    const calls = backend({
+      'vault:scopes': () => ({
+        ok: true,
+        data: {
+          scopes: [
+            { id: 'personal', name: 'My vault', enabled: true, isNew: false },
+            { id: 'org:org1', name: 'Org', enabled: true, isNew: false },
+          ],
+        },
+      }),
+    });
+    render(<App />);
+    const list = await screen.findByRole('listbox', { name: 'Results' });
+    await within(list).findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Org' }));
+    await waitFor(() => {
+      expect(within(list).queryByText('Alpha')).toBeNull();
+    });
+    expect(within(list).getByText('Delta')).toBeTruthy();
+    expect(calls.filter((c) => c.type === 'vault:search').at(-1)!.payload).toMatchObject({
+      scope: 'org:org1',
+    });
+  });
+
   it('bulk favorites the checked items', async () => {
     const calls = backend();
     render(<App />);
@@ -197,19 +234,19 @@ describe('full view', () => {
     const list = await screen.findByRole('listbox', { name: 'Results' });
     await within(list).findByText('Alpha');
     fireEvent.click(screen.getByLabelText('Select all shown items'));
-    expect(screen.getByText('3 selected')).toBeTruthy();
+    expect(screen.getByText('4 selected')).toBeTruthy();
     fireEvent.click(
       within(screen.getByRole('toolbar', { name: 'Selected items' })).getByRole('button', {
         name: 'Move to trash',
       }),
     );
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Move 3 items to the trash?')).toBeTruthy();
+    expect(within(dialog).getByText('Move 4 items to the trash?')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
     await waitFor(() => {
       expect(calls.find((c) => c.type === 'vault:bulk')?.payload).toEqual({
         action: 'trash',
-        ids: ['a', 'b', 'c'],
+        ids: ['a', 'b', 'c', 'd'],
       });
     });
   });
