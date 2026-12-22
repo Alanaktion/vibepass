@@ -1495,3 +1495,60 @@ button.nav-item[aria-current='true'] {
     grid-template-columns: 180px minmax(240px, 320px) minmax(0, 1fr);
   }
 }
+
+/* Vibepass's own small windows: confirming a passkey, and Touch ID or Windows Hello. */
+html.full #app > .screen.window {
+  max-width: 460px;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.window > * {
+  flex: none;
+}
+
+.window-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.window-header img {
+  flex: none;
+}
+
+.window-header .text {
+  min-width: 0;
+}
+
+.window-header h1 {
+  margin-bottom: 2px;
+}
+
+/* Wrap a long address rather than cut it off: its end says whose site it is. */
+.window-header .site {
+  color: var(--fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.window input {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.window input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.window-actions {
+  margin-top: auto;
+}
+
+.window-actions button {
+  min-width: 84px;
+  padding: 7px 14px;
+  border-radius: 8px;
+}

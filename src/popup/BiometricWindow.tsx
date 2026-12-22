@@ -4,6 +4,7 @@ import { readTrace, trace } from '../shared/trace';
 import { fromBase64, toBase64 } from '../crypto/kdf';
 import type { BiometricReply, BiometricRequest } from '../background/biometric';
 import { biometricSupport } from './biometric';
+import { WindowHeader } from './components/WindowHeader';
 
 const TIMEOUT_MS = 60_000;
 
@@ -372,15 +373,14 @@ export function BiometricWindow({ id }: { id: string }) {
 
   const action = request?.mode === 'enroll' ? `Set up ${label}` : `Unlock with ${label}`;
   return (
-    <main class="screen stack">
-      <h1>{action}</h1>
-      <p class="muted">
+    <main class="screen window">
+      <WindowHeader title={action}>
         {finishing
           ? `Finishing… ${step ? `(${step})` : '(sent to Vibepass)'}`
           : busy
             ? `Follow your browser’s prompt to use ${label}.`
             : 'Vibepass needs you to confirm.'}
-      </p>
+      </WindowHeader>
       {error && (
         <p role="alert" class="error">
           {error}
@@ -392,9 +392,10 @@ export function BiometricWindow({ id }: { id: string }) {
           <pre class="trace">{details.join('\n')}</pre>
         </details>
       )}
-      <div class="row end">
+      <div class="row end window-actions">
         <button
           type="button"
+          class="secondary"
           onClick={() => {
             window.close();
           }}
