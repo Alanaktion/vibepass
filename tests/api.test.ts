@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ApiClient, TwoFactorRequiredError, normalizeBaseUrl } from '../src/api';
+import { ApiClient, CLIENT_VERSION, TwoFactorRequiredError, normalizeBaseUrl } from '../src/api';
+import pkg from '../package.json';
 import { KdfType } from '../src/crypto';
 
 describe('normalizeBaseUrl', () => {
@@ -70,6 +71,11 @@ describe('ApiClient', () => {
     });
     const form = new URLSearchParams(requests[0]!.init!.body as string);
     expect(requests[0]!.url).toBe('https://vault.example.com/identity/connect/token');
+    // Vaultwarden 1.38+ refuses every login without this header.
+    expect((requests[0]!.init!.headers as Record<string, string>)['Bitwarden-Client-Version']).toBe(
+      CLIENT_VERSION,
+    );
+    expect(CLIENT_VERSION).toBe(pkg.version);
     expect(requests[0]!.init!.redirect).toBe('error');
     expect(Object.fromEntries(form)).toEqual({
       grant_type: 'password',
