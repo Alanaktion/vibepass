@@ -87,7 +87,7 @@ export class ConflictError extends ApiError {
  * below 2026.10.1 — which Vibepass does not support yet, so it reports its own version
  * (keep in step with package.json; a test checks) rather than claiming a newer client's.
  */
-export const CLIENT_VERSION = '0.1.0';
+export const CLIENT_VERSION = '0.1.1';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
