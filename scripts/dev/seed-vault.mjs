@@ -3,9 +3,12 @@
  * Seeds a test account on a local Vaultwarden with a known vault for live checks: logins (one
  * with TOTP, a custom hidden field, and an attachment), a re-prompt login, a secure note, a
  * card, and an organization with a collection and a shared login. Optionally turns on
- * authenticator two-step login. Dev and test use only; never point it at a real account.
+ * authenticator two-step login. With --personal, skips the attachment and the organization:
+ * license-free self-hosted Bitwarden has neither (both need a paid license file), so the
+ * Bitwarden Lite compatibility job seeds a personal vault only. Dev and test use only; never
+ * point it at a real account.
  *
- *   node scripts/dev/seed-vault.mjs <serverUrl> <email> <siteUrl> [--two-factor]
+ *   node scripts/dev/seed-vault.mjs <serverUrl> <email> <siteUrl> [--two-factor] [--personal]
  *
  * Prints a JSON summary (item ids).
  */
@@ -17,10 +20,11 @@ import * as glue from '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.js';
 const password = process.env.VIBEPASS_TEST_PASSWORD;
 const args = process.argv.slice(2);
 const twoFactor = args.includes('--two-factor');
+const personal = args.includes('--personal');
 const [serverUrl, email, siteUrl] = args.filter((a) => !a.startsWith('--'));
 if (!serverUrl || !email || !password || !siteUrl) {
   console.error(
-    'Set VIBEPASS_TEST_PASSWORD and run: seed-vault.mjs <serverUrl> <email> <siteUrl> [--two-factor]',
+    'Set VIBEPASS_TEST_PASSWORD and run: seed-vault.mjs <serverUrl> <email> <siteUrl> [--two-factor] [--personal]',
   );
   process.exit(2);
 }
@@ -204,61 +208,63 @@ for (const item of [
   });
 }
 
-// Attachment on the main login.
-const fileKey = pc.make_user_key_aes256_cbc_hmac();
-const fileData = pc.symmetric_encrypt_filedata(enc.encode('hello from an attachment\n'), fileKey);
-const attachment = await call(`/api/ciphers/${main.id}/attachment/v2`, {
-  method: 'POST',
-  headers: json,
-  body: JSON.stringify({
-    key: pc.wrap_symmetric_key(fileKey, userKey),
-    fileName: pc.symmetric_encrypt_string('hello.txt', userKey),
-    fileSize: fileData.length,
-    adminRequest: false,
-  }),
-});
-const form = new FormData();
-form.append('data', new Blob([Buffer.from(fileData)]), 'hello.txt');
-await call(`/api/ciphers/${main.id}/attachment/${attachment.attachmentId}`, {
-  method: 'POST',
-  headers: auth,
-  body: form,
-});
-
-// Organization with a collection and a shared login.
-const orgKey = pc.make_user_key_aes256_cbc_hmac();
-const orgPrivate = pc.rsa_generate_keypair();
-const org = await call('/api/organizations', {
-  method: 'POST',
-  headers: json,
-  body: JSON.stringify({
-    name: 'Acme',
-    billingEmail: email,
-    planType: 0,
-    key: pc.encapsulate_key_unsigned(orgKey, publicKey),
-    keys: {
-      publicKey: b64(pc.rsa_extract_public_key(orgPrivate)),
-      encryptedPrivateKey: pc.wrap_decapsulation_key(orgPrivate, orgKey),
-    },
-    collectionName: pc.symmetric_encrypt_string('Engineering', orgKey),
-  }),
-});
-const collections = await call(`/api/organizations/${org.id}/collections`, { headers: auth });
-const collectionId = collections.data[0].id;
-const shared = await call('/api/ciphers/create', {
-  method: 'POST',
-  headers: json,
-  body: JSON.stringify({
-    cipher: cipher(orgKey, {
-      type: 1,
-      name: 'Team Wiki',
-      organizationId: org.id,
-      login: { username: 'team@example.test', password: 'team-secret-1', uris: [`${site}/team`] },
+if (!personal) {
+  // Attachment on the main login.
+  const fileKey = pc.make_user_key_aes256_cbc_hmac();
+  const fileData = pc.symmetric_encrypt_filedata(enc.encode('hello from an attachment\n'), fileKey);
+  const attachment = await call(`/api/ciphers/${main.id}/attachment/v2`, {
+    method: 'POST',
+    headers: json,
+    body: JSON.stringify({
+      key: pc.wrap_symmetric_key(fileKey, userKey),
+      fileName: pc.symmetric_encrypt_string('hello.txt', userKey),
+      fileSize: fileData.length,
+      adminRequest: false,
     }),
-    collectionIds: [collectionId],
-  }),
-});
-Object.assign(created, { organization: org.id, shared: shared.id });
+  });
+  const form = new FormData();
+  form.append('data', new Blob([Buffer.from(fileData)]), 'hello.txt');
+  await call(`/api/ciphers/${main.id}/attachment/${attachment.attachmentId}`, {
+    method: 'POST',
+    headers: auth,
+    body: form,
+  });
+
+  // Organization with a collection and a shared login.
+  const orgKey = pc.make_user_key_aes256_cbc_hmac();
+  const orgPrivate = pc.rsa_generate_keypair();
+  const org = await call('/api/organizations', {
+    method: 'POST',
+    headers: json,
+    body: JSON.stringify({
+      name: 'Acme',
+      billingEmail: email,
+      planType: 0,
+      key: pc.encapsulate_key_unsigned(orgKey, publicKey),
+      keys: {
+        publicKey: b64(pc.rsa_extract_public_key(orgPrivate)),
+        encryptedPrivateKey: pc.wrap_decapsulation_key(orgPrivate, orgKey),
+      },
+      collectionName: pc.symmetric_encrypt_string('Engineering', orgKey),
+    }),
+  });
+  const collections = await call(`/api/organizations/${org.id}/collections`, { headers: auth });
+  const collectionId = collections.data[0].id;
+  const shared = await call('/api/ciphers/create', {
+    method: 'POST',
+    headers: json,
+    body: JSON.stringify({
+      cipher: cipher(orgKey, {
+        type: 1,
+        name: 'Team Wiki',
+        organizationId: org.id,
+        login: { username: 'team@example.test', password: 'team-secret-1', uris: [`${site}/team`] },
+      }),
+      collectionIds: [collectionId],
+    }),
+  });
+  Object.assign(created, { organization: org.id, shared: shared.id });
+}
 
 if (twoFactor) {
   const seedFile = process.env.VIBEPASS_TEST_TOTP_FILE;

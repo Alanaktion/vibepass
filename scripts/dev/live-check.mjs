@@ -4,7 +4,10 @@
  * Vaultwarden seeded by seed-vault.mjs, and a local login page. Dev use only; needs Playwright
  * (not a project dependency).
  *
- *   node scripts/dev/live-check.mjs <serverUrl> <email> [twoFactorEmail]
+ *   node scripts/dev/live-check.mjs <serverUrl> <email> [twoFactorEmail] [--personal]
+ *
+ * --personal: the vault was seeded without the organization item and attachment
+ * (license-free self-hosted Bitwarden), so those checks are skipped.
  *
  * The page server listens on 127.0.0.1:8090, which is what seed-vault.mjs saved the logins for.
  */
@@ -22,7 +25,8 @@ import { generateTotp } from '../../src/vault/totp.ts';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const password = process.env.VIBEPASS_TEST_PASSWORD;
-const [serverUrl, email, tfaEmail] = process.argv.slice(2);
+const personal = process.argv.includes('--personal');
+const [serverUrl, email, tfaEmail] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const tfaSecret =
   tfaEmail && process.env.VIBEPASS_TEST_TOTP_FILE
     ? (await readFile(process.env.VIBEPASS_TEST_TOTP_FILE, 'utf8')).trim()
@@ -107,15 +111,19 @@ try {
   check('log in and first sync', true);
 
   const status = /** @type {any} */ (await send('vault:status', undefined)).data;
-  check('all items decrypted, including the organization', status.itemCount === 5);
+  check(
+    personal ? 'all personal items decrypted' : 'all items decrypted, including the organization',
+    status.itemCount === (personal ? 4 : 5),
+  );
 
   const hits = /** @type {any} */ (
     await send('vault:search', { query: '', url: 'http://127.0.0.1:8090/login' })
   ).data;
   check('current site first', hits[0]?.name === 'Local Test Site' && hits[0].siteMatch);
-  const fuzzy = /** @type {any} */ (await send('vault:search', { query: 'wiki', url: undefined }))
-    .data;
-  check('fuzzy search finds the shared item', fuzzy[0]?.name === 'Team Wiki');
+  const fuzzy = personal
+    ? []
+    : /** @type {any} */ (await send('vault:search', { query: 'wiki', url: undefined })).data;
+  if (!personal) check('fuzzy search finds the shared item', fuzzy[0]?.name === 'Team Wiki');
   const notes = /** @type {any} */ (await send('vault:search', { query: 'fridge' })).data;
   check('search covers notes', notes[0]?.name === 'Wi-Fi');
 
@@ -134,22 +142,24 @@ try {
   const totp = /** @type {any} */ (await send('vault:totp', { id: login.id })).data;
   const expected = (await generateTotp('JBSWY3DPEHPK3PXP', Date.now())).code;
   check('TOTP code matches', totp.code === expected);
-  const file = await readAttachment(popup, login.id, detail.attachments[0]?.id);
-  check(
-    'attachment downloads and decrypts',
-    Buffer.from(file?.base64 ?? '', 'base64').toString() === 'hello from an attachment\n',
-  );
+  if (!personal) {
+    const file = await readAttachment(popup, login.id, detail.attachments[0]?.id);
+    check(
+      'attachment downloads and decrypts',
+      Buffer.from(file?.base64 ?? '', 'base64').toString() === 'hello from an attachment\n',
+    );
 
-  const shared = fuzzy[0];
-  const sharedDetail = /** @type {any} */ (await send('vault:item', { id: shared.id })).data;
-  check(
-    'organization item shows org and collection',
-    sharedDetail.organization === 'Acme' && sharedDetail.collections[0] === 'Engineering',
-  );
-  const sharedPw = /** @type {any} */ (
-    await send('vault:reveal', { id: shared.id, fieldId: 'login.password' })
-  ).data;
-  check('organization item decrypts', sharedPw === 'team-secret-1');
+    const shared = fuzzy[0];
+    const sharedDetail = /** @type {any} */ (await send('vault:item', { id: shared.id })).data;
+    check(
+      'organization item shows org and collection',
+      sharedDetail.organization === 'Acme' && sharedDetail.collections[0] === 'Engineering',
+    );
+    const sharedPw = /** @type {any} */ (
+      await send('vault:reveal', { id: shared.id, fieldId: 'login.password' })
+    ).data;
+    check('organization item decrypts', sharedPw === 'team-secret-1');
+  }
 
   const bank = /** @type {any} */ (await send('vault:search', { query: 'bank' })).data[0];
   const denied = /** @type {any} */ (
