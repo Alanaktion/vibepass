@@ -181,6 +181,8 @@ export interface CollectionResponse {
   name: string;
   readOnly?: boolean;
   hidePasswords?: boolean;
+  /** The user manages the collection (newer servers). */
+  manage?: boolean;
 }
 
 export interface OrganizationResponse {

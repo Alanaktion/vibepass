@@ -98,7 +98,8 @@ autofill, and a calm item view. Nothing to migrate.
   organization instead of your own vault, in the collections you tick (only collections you can
   add items to are offered). Picking an organization for one of your own items moves it there,
   after a confirmation; like Bitwarden, items can't move back out. An organization item's
-  collections can be changed from the same place.
+  collections can be changed from the same place, or without opening the editor from the
+  collections button under the item's fields. An item has to stay in at least one collection.
 - **Vaults in this browser:** Settings, Vault, "Vaults in this browser" turns My vault and each
   organization on or off for this browser profile only, like 1Password's vault toggles. A
   turned-off vault is hidden from search and never offered or filled on websites, and new items
@@ -352,7 +353,7 @@ node scripts/dev/biometric-check.mjs http://127.0.0.1:8000 live@example.test
 `form-fill-check.mjs` saves a card, a re-prompt card, and an identity, then fills them into
 local checkout pages through the inline menu and the popup. `frame-fill-check.mjs` does the same
 with card fields and logins in frames from other origins, served over local https (it needs
-`openssl`). `write-check.mjs` writes to the vault (create, edit, attachments, conflicts, folders, trash, the save banner)
+`openssl`). `write-check.mjs` writes to the vault (create, edit, attachments, conflicts, collections, folders, trash, the save banner)
 and reads every write back with Bitwarden's own cipher code from a separate login.
 `org-write-check.mjs` creates an item in the seeded organization, changes its collections, and
 moves the seeded personal login (with its attachment) into the organization.

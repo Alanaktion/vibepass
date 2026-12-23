@@ -632,10 +632,16 @@ select {
   border-radius: 12px;
   padding: 16px;
   width: 100%;
+  max-width: 440px;
 }
 
 .dialog p {
   margin: 0 0 12px;
+}
+
+.collection-list {
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 .toast {

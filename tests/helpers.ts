@@ -107,7 +107,12 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
       if (details) {
         if (server.detailsDown) return Promise.reject(new TypeError('Failed to fetch'));
         const cipher = server.sync.ciphers.find((c) => c.id === details[1]);
-        return Promise.resolve(cipher ? json(200, cipher) : json(404, { message: 'Not found' }));
+        if (!cipher) return Promise.resolve(json(404, { message: 'Not found' }));
+        // Vaultwarden's answers for one item can leave out its read-only collections.
+        const collectionIds = cipher.collectionIds?.filter(
+          (id) => !server.sync.collections?.find((c) => c.id === id)?.readOnly,
+        );
+        return Promise.resolve(json(200, { ...cipher, collectionIds }));
       }
       const attachment = /^\/api\/ciphers\/([^/]+)\/attachment\/([^/]+)$/.exec(path);
       if (attachment) {
@@ -368,8 +373,20 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
     return json(200, thin);
   }
   if (action === 'collections_v2') {
+    // As seen on Vaultwarden 1.37.5: naming a read-only collection is refused, even one the item
+    // is in; left out, it stays; and the answer doesn't list it.
+    const asked = body?.collectionIds as string[];
+    const readOnly = (c: string) => sync.collections?.find((x) => x.id === c)?.readOnly === true;
+    if (asked.some(readOnly)) {
+      return json(400, { message: 'No rights to modify the collection' });
+    }
+    cipher.collectionIds = [...(cipher.collectionIds ?? []).filter(readOnly), ...asked];
+    return json(200, { unavailable: false, cipher: { ...cipher, collectionIds: asked } });
+  }
+  // The route older servers have: it answers with the item itself.
+  if (action === 'collections') {
     cipher.collectionIds = body?.collectionIds as string[];
-    return json(200, { unavailable: false, cipher });
+    return json(200, cipher);
   }
   if (action === 'partial') {
     cipher.folderId = (body?.folderId as string | null) ?? null;

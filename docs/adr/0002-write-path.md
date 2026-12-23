@@ -69,8 +69,8 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
 ## Consequences
 
 - An edit can't lose data Vibepass doesn't show, including fields that don't exist yet.
-- Creating organization items and changing collections aren't supported yet (editing
-  organization items the user may edit works, encrypted with the organization key).
+- Changing an item's collections never re-encrypts it: the whole new list goes to
+  `collections_v2` (or the older `/collections`), and the answer is applied to the cache.
 - Cards, identities, and SSH keys can be renamed, noted, organized, and given custom fields;
   their own fields are kept but not editable yet.
 - New items always get a per-item key. Servers too old to know per-item keys (before 2024)

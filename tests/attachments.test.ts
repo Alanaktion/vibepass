@@ -85,7 +85,9 @@ describe('attachments', () => {
   });
 
   it('encrypts for the organization on an organization item', async () => {
-    const { server, service } = await setup(undefined, (await orgVault({ writable: true })).sync);
+    const { server, service } = await setup(undefined, (await orgVault()).sync);
+    const before = (await service.item(ORG_CIPHER_ID)).collections;
+    expect(before).not.toEqual([]);
     const { attachments } = await service.addAttachment(
       { id: ORG_CIPHER_ID, fileName: 'shared.txt', size: 4 },
       () => Promise.resolve(encode('team')),
@@ -94,6 +96,7 @@ describe('attachments', () => {
       'team',
     );
     expect(server.files.size).toBe(1);
+    expect((await service.item(ORG_CIPHER_ID)).collections).toEqual(before);
   });
 
   it('deletes a file, and an open editor can still save', async () => {

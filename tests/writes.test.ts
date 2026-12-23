@@ -4,7 +4,7 @@ import type { CodedError } from '../src/shared/errors';
 import { decryptString } from '../src/crypto';
 import { newDraft } from '../src/vault/encrypt';
 import { VaultState } from '../src/vault/state';
-import { CipherType } from '../src/vault/types';
+import { CipherType, type SaveTarget } from '../src/vault/types';
 import { officialVaults } from './fixtures';
 import {
   COLLECTION_ID,
@@ -205,8 +205,8 @@ describe('organization writes', () => {
         id: ORG_ID,
         name: 'Acme',
         collections: [
-          { id: WRITABLE_COLLECTION_ID, name: 'Design', readOnly: false },
-          { id: COLLECTION_ID, name: 'Engineering', readOnly: true },
+          { id: WRITABLE_COLLECTION_ID, name: 'Design', readOnly: false, noRemove: false },
+          { id: COLLECTION_ID, name: 'Engineering', readOnly: true, noRemove: false },
         ],
       },
     ]);
@@ -313,6 +313,281 @@ describe('organization writes', () => {
         }),
       ),
     ).toBe('Items can’t be moved out of an organization');
+  });
+});
+
+describe('changing an item’s collections (issue #5)', () => {
+  const v2 = `/api/ciphers/${ORG_CIPHER_ID}/collections_v2`;
+  const OTHER = '55555555-4444-4333-8222-111111111111';
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  /** Team Wiki in Design; Engineering is a second collection. Both can change unless told. */
+  async function setupCollections(
+    engineering: { readOnly?: boolean; hidePasswords?: boolean; manage?: boolean } = {},
+    collectionIds = [WRITABLE_COLLECTION_ID],
+  ) {
+    const server = fakeServer(fixture);
+    const { sync } = await orgVault({ writable: true });
+    sync.collections = sync.collections!.map((c) =>
+      c.id === COLLECTION_ID ? { ...c, readOnly: false, ...engineering } : c,
+    );
+    sync.ciphers.find((c) => c.id === ORG_CIPHER_ID)!.collectionIds = collectionIds;
+    server.sync = sync;
+    const vault = new VaultState();
+    const { service, deps } = createTestService(vault, createSearchIndex(), server);
+    await service.login(LOGIN);
+    const cached = () =>
+      deps.stored.cache.get(fixture.sync.profile.id)!.ciphers.find((c) => c.id === ORG_CIPHER_ID);
+    return { server, vault, service, cached };
+  }
+
+  it('adds and removes collections without re-encrypting the item', async () => {
+    const { service, server, cached } = await setupCollections();
+    const name = cached()!.name;
+    expect(
+      await service.setCollections(ORG_CIPHER_ID, [WRITABLE_COLLECTION_ID, COLLECTION_ID]),
+    ).toEqual({ visible: true });
+    expect(server.writes).toEqual([
+      {
+        method: 'PUT',
+        path: v2,
+        body: { collectionIds: [WRITABLE_COLLECTION_ID, COLLECTION_ID] },
+      },
+    ]);
+    expect((await service.item(ORG_CIPHER_ID)).collections).toEqual(['Design', 'Engineering']);
+
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect((await service.item(ORG_CIPHER_ID)).collections).toEqual(['Engineering']);
+    expect(cached()).toMatchObject({ name, collectionIds: [COLLECTION_ID] });
+    expect(await service.reveal(ORG_CIPHER_ID, 'login.password')).toBe('team-secret');
+
+    // Nothing to change, nothing sent.
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect(server.writes).toHaveLength(2);
+  });
+
+  it('falls back to the older route', async () => {
+    const { service, server } = await setupCollections();
+    server.routes.set(v2, () => json(404, {}));
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect(server.writes.map((w) => w.path)).toEqual([`/api/ciphers/${ORG_CIPHER_ID}/collections`]);
+    expect((await service.item(ORG_CIPHER_ID)).collections).toEqual(['Engineering']);
+  });
+
+  it('keeps the folder and favorite when the server’s answer leaves them empty', async () => {
+    const { service, server, cached } = await setupCollections();
+    await service.organize(ORG_CIPHER_ID, { favorite: true });
+    server.routes.set(v2, () =>
+      json(200, {
+        unavailable: false,
+        cipher: { ...cached(), favorite: false, collectionIds: null, revisionDate: '2027-01-01' },
+      }),
+    );
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect(cached()).toMatchObject({
+      favorite: true,
+      collectionIds: [COLLECTION_ID],
+      revisionDate: '2027-01-01',
+    });
+  });
+
+  it('keeps a favorite set in another window while the change was on its way', async () => {
+    const { service, server, cached } = await setupCollections();
+    const real = server.fetch;
+    server.fetch = async (url, init) => {
+      if (url.endsWith('collections_v2')) {
+        await service.organize(ORG_CIPHER_ID, { favorite: true });
+      }
+      return real(url, init);
+    };
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect(cached()).toMatchObject({ favorite: true, collectionIds: [COLLECTION_ID] });
+  });
+
+  it('drops an item that is only in collections the user can’t see', async () => {
+    const { service, server, vault, cached } = await setupCollections({}, [
+      WRITABLE_COLLECTION_ID,
+      OTHER,
+    ]);
+    server.routes.set(v2, () => {
+      server.sync = {
+        ...server.sync,
+        ciphers: server.sync.ciphers.filter((c) => c.id !== ORG_CIPHER_ID),
+      };
+      return json(200, { unavailable: true, cipher: null });
+    });
+    expect(await service.setCollections(ORG_CIPHER_ID, [OTHER])).toEqual({ visible: false });
+    expect(vault.summary(ORG_CIPHER_ID)).toBeNull();
+    expect(cached()).toBeUndefined();
+  });
+
+  it('syncs to settle an answer with no collections in it', async () => {
+    const { service, server, vault, cached } = await setupCollections();
+    // Vaultwarden, when the item is now out of the user's sight: available, but in nothing.
+    server.routes.set(v2, () => {
+      const cipher = { ...cached(), collectionIds: [], edit: false };
+      server.sync = {
+        ...server.sync,
+        ciphers: server.sync.ciphers.filter((c) => c.id !== ORG_CIPHER_ID),
+      };
+      return json(200, { unavailable: false, cipher });
+    });
+    expect(await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID])).toEqual({
+      visible: false,
+    });
+    expect(vault.summary(ORG_CIPHER_ID)).toBeNull();
+  });
+
+  it('refuses what the user may not do, before asking the server', async () => {
+    const readOnly = await setupCollections({ readOnly: true });
+    const both = [WRITABLE_COLLECTION_ID, COLLECTION_ID];
+    expect(await codeOf(readOnly.service.setCollections(ORG_CIPHER_ID, both))).toBe(
+      'You can’t add items to Engineering',
+    );
+    expect(await codeOf(readOnly.service.setCollections(ORG_CIPHER_ID, []))).toBe(
+      'An organization item has to stay in at least one collection',
+    );
+    expect(await codeOf(readOnly.service.setCollections(loginId, both))).toBe(
+      'Only organization items have collections',
+    );
+    expect(readOnly.server.writes).toEqual([]);
+
+    const cannotRemove = 'You can’t remove items from Engineering';
+    const locked = await setupCollections({ readOnly: true }, both);
+    expect(
+      await codeOf(locked.service.setCollections(ORG_CIPHER_ID, [WRITABLE_COLLECTION_ID])),
+    ).toBe(cannotRemove);
+    // Bitwarden: "Edit items, hidden passwords" can add items but not remove them.
+    const hidden = await setupCollections({ hidePasswords: true }, both);
+    expect(
+      await codeOf(hidden.service.setCollections(ORG_CIPHER_ID, [WRITABLE_COLLECTION_ID])),
+    ).toBe(cannotRemove);
+    expect([...locked.server.writes, ...hidden.server.writes]).toEqual([]);
+  });
+
+  it('explains a permission error from either server, and changes nothing', async () => {
+    const { service, server, cached } = await setupCollections();
+    const change = () => codeOf(service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]));
+    const refused =
+      'Your organization doesn’t let you make this change. Sync to see your current access.';
+    server.routes.set(v2, () => json(403, {}));
+    expect(await change()).toBe(refused);
+    server.routes.set(v2, () => json(400, { message: 'No rights to modify the collection' }));
+    expect(await change()).toBe(refused);
+    server.routes.set(v2, () => json(400, { message: 'Collection cannot be changed' }));
+    expect(await change()).toBe(refused);
+    // Anything else is shown as the server put it.
+    server.routes.set(v2, () => json(400, { message: 'Collections are frozen' }));
+    expect(await change()).toBe('Collections are frozen');
+    expect(cached()!.collectionIds).toEqual([WRITABLE_COLLECTION_ID]);
+  });
+
+  it('lets hidden-password collections be added to, and managers take items out too', async () => {
+    const both = [WRITABLE_COLLECTION_ID, COLLECTION_ID];
+    const noRemove = (service: { saveTargets: () => SaveTarget[] }) =>
+      service.saveTargets()[0]!.collections.find((c) => c.id === COLLECTION_ID)!.noRemove;
+    const hidden = await setupCollections({ hidePasswords: true });
+    expect(noRemove(hidden.service)).toBe(true);
+    await hidden.service.setCollections(ORG_CIPHER_ID, both);
+    expect(hidden.cached()!.collectionIds).toEqual(both);
+
+    const manager = await setupCollections({ hidePasswords: true, manage: true }, both);
+    expect(noRemove(manager.service)).toBe(false);
+    await manager.service.setCollections(ORG_CIPHER_ID, [WRITABLE_COLLECTION_ID]);
+    expect(manager.cached()!.collectionIds).toEqual([WRITABLE_COLLECTION_ID]);
+  });
+
+  it('keeps a read-only collection the item is in, without naming it to the server', async () => {
+    // Engineering is read-only; the item is in it and in Design, and Extra can be added.
+    const EXTRA = OTHER;
+    const { service, server, cached } = await setupCollections({ readOnly: true }, [
+      COLLECTION_ID,
+      WRITABLE_COLLECTION_ID,
+    ]);
+    const design = server.sync.collections!.find((c) => c.id === WRITABLE_COLLECTION_ID)!;
+    server.sync = {
+      ...server.sync,
+      collections: [...server.sync.collections!, { ...design, id: EXTRA }],
+    };
+    server.revision++;
+    await service.sync();
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID, WRITABLE_COLLECTION_ID, EXTRA]);
+    expect(server.writes.at(-1)!.body).toEqual({ collectionIds: [WRITABLE_COLLECTION_ID, EXTRA] });
+    expect([...cached()!.collectionIds!].sort()).toEqual(
+      [COLLECTION_ID, WRITABLE_COLLECTION_ID, EXTRA].sort(),
+    );
+    // Out of every collection but the read-only one: still visible there.
+    expect(await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID])).toEqual({ visible: true });
+    expect(server.writes.at(-1)!.body).toEqual({ collectionIds: [] });
+    expect(cached()!.collectionIds).toEqual([COLLECTION_ID]);
+  });
+
+  it('takes an answer without an item as the change it asked for', async () => {
+    const { service, server, cached } = await setupCollections();
+    server.routes.set(v2, () => json(200, { unavailable: false, cipher: null }));
+    expect(await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID])).toEqual({ visible: true });
+    expect(cached()!.collectionIds).toEqual([COLLECTION_ID]);
+  });
+
+  it('says so when the sync that settles an empty answer fails', async () => {
+    const { service, server, cached } = await setupCollections();
+    server.routes.set(v2, () => {
+      server.offline = true;
+      return json(200, { unavailable: false, cipher: { ...cached(), collectionIds: [] } });
+    });
+    expect(await codeOf(service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]))).toMatch(
+      /Could not reach/,
+    );
+  });
+
+  it('drops the item after an editor save too, never trusting a sync already running', async () => {
+    const { service, server, vault, cached } = await setupCollections();
+    const editable = await service.editable(ORG_CIPHER_ID);
+    let early: Promise<unknown> | undefined;
+    server.routes.set(v2, () => {
+      // A sync that read the vault before the change, still running when the answer arrives.
+      early = service.sync();
+      const cipher = { ...cached(), collectionIds: [], edit: false };
+      const before = server.sync;
+      server.routes.set('/api/sync', () => {
+        server.routes.delete('/api/sync');
+        server.sync = {
+          ...before,
+          ciphers: before.ciphers.filter((c) => c.id !== ORG_CIPHER_ID),
+        };
+        return json(200, before);
+      });
+      return json(200, { unavailable: false, cipher });
+    });
+    await service.saveItem({
+      id: ORG_CIPHER_ID,
+      draft: editable.draft,
+      revisionDate: editable.revisionDate,
+      owner: { organizationId: ORG_ID, collectionIds: [COLLECTION_ID] },
+    });
+    await early;
+    expect(vault.summary(ORG_CIPHER_ID)).toBeNull();
+    expect(cached()).toBeUndefined();
+  });
+
+  it('refuses an item in the trash', async () => {
+    const { service } = await setupCollections();
+    await service.trashItem(ORG_CIPHER_ID);
+    expect(await codeOf(service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]))).toBe(
+      'Restore this item before editing it',
+    );
+  });
+
+  it('needs editing turned on', async () => {
+    const { service, server, cached } = await setupCollections();
+    const off = createTestService(new VaultState(), createSearchIndex(), server);
+    await off.service.login(LOGIN);
+    off.deps.stored.writes = false;
+    expect(await codeOf(off.service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]))).toBe(
+      'writes-off',
+    );
+    expect(await service.item(ORG_CIPHER_ID)).toMatchObject({ collections: ['Design'] });
+    expect(cached()).toBeDefined();
   });
 });
 
