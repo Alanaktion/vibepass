@@ -2,7 +2,8 @@
 /**
  * SSH key sync check: creates an SSH key item (cipher type 5) through the API, then syncs
  * declaring exactly the client version Vibepass declares (CLIENT_VERSION in
- * src/api/client.ts) and asserts the server hands the item back. Servers filter type-5
+ * src/api/client.ts) and asserts the server hands the item back with its key fields
+ * intact. Servers filter type-5
  * ciphers out of sync for clients they consider too old to understand them, so this is the
  * oracle for "does a current server give Vibepass its SSH keys" — if the declared version
  * ever falls behind the server's cutoff, this check is the one that goes red. Dev and test
@@ -145,17 +146,44 @@ const created = await call('/api/ciphers', {
 
 const sync = await call('/api/sync?excludeDomains=true', { headers: auth });
 const found = (sync.ciphers ?? []).find((/** @type {any} */ c) => c.id === created.id);
-const ok = found?.type === 5 && Boolean(found.sshKey?.privateKey);
+const present = found?.type === 5 && Boolean(found.sshKey?.privateKey);
+
+// Presence alone isn't enough: decrypt what came back (unwrapping the synced cipher key
+// with the user key, as a client would) and compare all three fields with what was
+// created, so altered or incomplete key data can't pass.
+const mismatched = [];
+if (present) {
+  const syncedKey = pc.unwrap_symmetric_key(found.key, userKey);
+  const fields = /** @type {[string, string][]} */ ([
+    ['privateKey', PRIVATE_KEY],
+    ['publicKey', PUBLIC_KEY],
+    ['keyFingerprint', FINGERPRINT],
+  ]);
+  for (const [field, expected] of fields) {
+    let actual;
+    try {
+      actual = pc.symmetric_decrypt_string(found.sshKey[field], syncedKey);
+    } catch {
+      actual = null;
+    }
+    if (actual !== expected) mismatched.push(field);
+  }
+}
+const ok = present && mismatched.length === 0;
 console.log(
   `${ok ? 'PASS' : 'FAIL'}  SSH key item syncs back at declared client version ${clientVersion}`,
 );
-if (!ok) {
+if (!present) {
   console.error(
     'The server accepted the type-5 cipher but left it out of sync. Servers do this when ' +
       'the declared Bitwarden-Client-Version is below their SSH-key cutoff; Vibepass ' +
       'declares ' +
       clientVersion +
       ' (src/api/client.ts).',
+  );
+} else if (mismatched.length > 0) {
+  console.error(
+    `The SSH key item synced back, but these fields did not round-trip: ${mismatched.join(', ')}.`,
   );
 }
 process.exit(ok ? 0 : 1);

@@ -7,9 +7,13 @@
  * against a real server, not just in unit tests. Dev and test use only; it writes to the vault.
  *
  *   node scripts/dev/write-check.mjs <serverUrl> <email> [screenshotDir] [--personal]
+ *     [--partial-broken]
  *
  * --personal: the vault was seeded without the organization item and attachment
  * (license-free self-hosted Bitwarden), so those sections are skipped.
+ * --partial-broken: the server fails PUT /ciphers/{id}/partial (Bitwarden Lite on SQLite;
+ * see docs/PLAN.md), so moving/favoriting is expected to report that server error and
+ * leave the item unchanged instead of succeeding.
  *
  * The page server listens on 127.0.0.1:8090, which is what seed-vault.mjs saved the logins for.
  */
@@ -29,6 +33,7 @@ const { chromium } = require('playwright');
 
 const password = process.env.VIBEPASS_TEST_PASSWORD;
 const personal = process.argv.includes('--personal');
+const partialBroken = process.argv.includes('--partial-broken');
 const [serverUrl, email, shots] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 if (!serverUrl || !email || !password) {
   console.error('Set VIBEPASS_TEST_PASSWORD and run: write-check.mjs <serverUrl> <email>');
@@ -656,16 +661,41 @@ try {
 
   // Folders and moving items.
   const folder = (await send('folder:create', { name: 'Vibepass folder' })).data;
-  await send('vault:organize', { id: created.id, folderId: folder.id, favorite: true });
+  const organized = await send('vault:organize', {
+    id: created.id,
+    folderId: folder.id,
+    favorite: true,
+  });
   await send('folder:rename', { id: folder.id, name: 'Renamed folder' });
   server = await officialRead();
   const movedRaw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === created.id);
-  check(
-    'folder create, rename, and move',
-    server.folders.get(folder.id) === 'Renamed folder' &&
-      movedRaw.folderId === folder.id &&
-      movedRaw.favorite === true,
-  );
+  if (partialBroken) {
+    // Bitwarden Lite on SQLite fails the partial update behind organize (UpdatePartialAsync
+    // without SQL Server), so the move reports the server error and the item stays put;
+    // folder writes themselves still work. If organize ever succeeds here, the server
+    // fixed partial updates and this flag should come off.
+    console.log(
+      organized.ok
+        ? 'organize unexpectedly succeeded; --partial-broken may no longer be needed'
+        : `organize error (expected): ${String(organized.error)}`,
+    );
+    check(
+      'folder create and rename; move refused by the known partial-update failure',
+      organized.ok === false &&
+        typeof organized.error === 'string' &&
+        organized.error.length > 0 &&
+        server.folders.get(folder.id) === 'Renamed folder' &&
+        movedRaw?.folderId !== folder.id &&
+        movedRaw?.favorite !== true,
+    );
+  } else {
+    check(
+      'folder create, rename, and move',
+      server.folders.get(folder.id) === 'Renamed folder' &&
+        movedRaw.folderId === folder.id &&
+        movedRaw.favorite === true,
+    );
+  }
   await send('folder:delete', { id: folder.id });
   server = await officialRead();
   check(
