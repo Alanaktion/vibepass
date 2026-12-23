@@ -6,7 +6,14 @@
  * clients use) from a separate login, so "the official clients see the same thing" is checked
  * against a real server, not just in unit tests. Dev and test use only; it writes to the vault.
  *
- *   node scripts/dev/write-check.mjs <serverUrl> <email> [screenshotDir]
+ *   node scripts/dev/write-check.mjs <serverUrl> <email> [screenshotDir] [--personal]
+ *     [--partial-broken]
+ *
+ * --personal: the vault was seeded without the organization item and attachment
+ * (license-free self-hosted Bitwarden), so those sections are skipped.
+ * --partial-broken: the server fails PUT /ciphers/{id}/partial (Bitwarden Lite on SQLite;
+ * see docs/PLAN.md), so moving/favoriting is expected to report that server error and
+ * leave the item unchanged instead of succeeding.
  *
  * The page server listens on 127.0.0.1:8090, which is what seed-vault.mjs saved the logins for.
  */
@@ -25,7 +32,9 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const password = process.env.VIBEPASS_TEST_PASSWORD;
-const [serverUrl, email, shots] = process.argv.slice(2);
+const personal = process.argv.includes('--personal');
+const partialBroken = process.argv.includes('--partial-broken');
+const [serverUrl, email, shots] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 if (!serverUrl || !email || !password) {
   console.error('Set VIBEPASS_TEST_PASSWORD and run: write-check.mjs <serverUrl> <email>');
   process.exit(2);
@@ -421,7 +430,8 @@ try {
   );
   await popup.keyboard.press('Escape');
 
-  // Editing a seeded login with an attachment, custom field, and TOTP keeps all of them.
+  // Editing a seeded login with a custom field and TOTP (and, unless --personal, an
+  // attachment) keeps all of them.
   const local = (await send('vault:search', { query: 'Local Test Site' })).data[0];
   const before = server.views.get(local.id);
   const editable = (await send('vault:edit', { id: local.id })).data;
@@ -434,7 +444,9 @@ try {
   server = await officialRead();
   const after = server.views.get(local.id);
   check(
-    'edit keeps attachments, custom fields, and TOTP',
+    personal
+      ? 'edit keeps custom fields and TOTP'
+      : 'edit keeps attachments, custom fields, and TOTP',
     saved.ok &&
       after?.notes === 'edited by Vibepass' &&
       after.attachments?.length === before.attachments?.length &&
@@ -443,174 +455,176 @@ try {
       after.login?.totp === before.login?.totp &&
       after.login?.password === before.login?.password,
   );
-  const detail = (await send('vault:item', { id: local.id })).data;
-  const file = await readAttachment(popup, local.id, detail.attachments[0]?.id);
-  check(
-    'attachment still decrypts after the edit',
-    Buffer.from(file?.base64 ?? '', 'base64').toString() === 'hello from an attachment\n',
-  );
+  if (!personal) {
+    const detail = (await send('vault:item', { id: local.id })).data;
+    const file = await readAttachment(popup, local.id, detail.attachments[0]?.id);
+    check(
+      'attachment still decrypts after the edit',
+      Buffer.from(file?.base64 ?? '', 'base64').toString() === 'hello from an attachment\n',
+    );
 
-  // Attachments, in the full view (where the file picker works in every browser). The big file is
-  // over the 64 MB limit on extension messages.
-  const dir = await mkdtemp(join(tmpdir(), 'vp-files-'));
-  const big = Buffer.alloc(70 * 1024 * 1024, 'vibepass ');
-  await writeFile(join(dir, 'big.bin'), big);
-  const full = await context.newPage();
-  await full.goto(`${popupUrl}?full=1&view=edit&id=${local.id}`);
-  /** Pick a file: a path, or content for names the container's locale can't put on disk. */
-  const attach = async (/** @type {any} */ file) => {
-    const chooser = full.waitForEvent('filechooser');
-    await full.getByRole('button', { name: 'Add file' }).click();
-    await (await chooser).setFiles(file);
-  };
-  await full.getByLabel('Notes', { exact: true }).fill('typed before the upload');
-  await attach({
-    name: 'Tax ünïcode.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from(`attached ${stamp}`),
-  });
-  await full.getByRole('button', { name: 'Delete Tax ünïcode.txt' }).waitFor();
-  /** The attachment's content as an official client reads it. @param {string} name */
-  const officialFile = async (name) => {
-    server = await officialRead();
-    const found = server.views
-      .get(local.id)
-      ?.attachments?.find((/** @type {any} */ a) => a.fileName === name);
-    if (!found) return null;
-    const meta = await call(`/api/ciphers/${local.id}/attachment/${found.id}`, {
-      headers: official.auth,
+    // Attachments, in the full view (where the file picker works in every browser). The big file is
+    // over the 64 MB limit on extension messages.
+    const dir = await mkdtemp(join(tmpdir(), 'vp-files-'));
+    const big = Buffer.alloc(70 * 1024 * 1024, 'vibepass ');
+    await writeFile(join(dir, 'big.bin'), big);
+    const full = await context.newPage();
+    await full.goto(`${popupUrl}?full=1&view=edit&id=${local.id}`);
+    /** Pick a file: a path, or content for names the container's locale can't put on disk. */
+    const attach = async (/** @type {any} */ file) => {
+      const chooser = full.waitForEvent('filechooser');
+      await full.getByRole('button', { name: 'Add file' }).click();
+      await (await chooser).setFiles(file);
+    };
+    await full.getByLabel('Notes', { exact: true }).fill('typed before the upload');
+    await attach({
+      name: 'Tax ünïcode.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(`attached ${stamp}`),
     });
-    const data = new Uint8Array(await (await fetch(meta.url)).arrayBuffer());
-    const key = Buffer.from(found.key, 'base64');
-    return { id: found.id, plain: Buffer.from(pc.symmetric_decrypt_filedata(data, key)) };
-  };
-  const small = await officialFile('Tax ünïcode.txt');
-  check(
-    'added attachment reads back in the official client',
-    small?.plain.toString() === `attached ${stamp}`,
-  );
-  const smallAgain = await readAttachment(popup, local.id, small?.id ?? '');
-  check(
-    'Vibepass downloads the added attachment',
-    Buffer.from(smallAgain.base64, 'base64').toString() === `attached ${stamp}`,
-  );
+    await full.getByRole('button', { name: 'Delete Tax ünïcode.txt' }).waitFor();
+    /** The attachment's content as an official client reads it. @param {string} name */
+    const officialFile = async (name) => {
+      server = await officialRead();
+      const found = server.views
+        .get(local.id)
+        ?.attachments?.find((/** @type {any} */ a) => a.fileName === name);
+      if (!found) return null;
+      const meta = await call(`/api/ciphers/${local.id}/attachment/${found.id}`, {
+        headers: official.auth,
+      });
+      const data = new Uint8Array(await (await fetch(meta.url)).arrayBuffer());
+      const key = Buffer.from(found.key, 'base64');
+      return { id: found.id, plain: Buffer.from(pc.symmetric_decrypt_filedata(data, key)) };
+    };
+    const small = await officialFile('Tax ünïcode.txt');
+    check(
+      'added attachment reads back in the official client',
+      small?.plain.toString() === `attached ${stamp}`,
+    );
+    const smallAgain = await readAttachment(popup, local.id, small?.id ?? '');
+    check(
+      'Vibepass downloads the added attachment',
+      Buffer.from(smallAgain.base64, 'base64').toString() === `attached ${stamp}`,
+    );
 
-  // Record the progress texts, and stop the first try on the way.
-  await full.evaluate(() => {
-    const seen = /** @type {string[]} */ ([]);
-    Object.assign(window, { seen });
-    new MutationObserver(() => {
-      const text = document.querySelector('.upload .small')?.textContent;
-      if (text && seen.at(-1) !== text) seen.push(text);
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  await attach(join(dir, 'big.bin'));
-  if (shots) await full.screenshot({ path: join(shots, 'attachment-upload.png') });
-  await full.getByRole('button', { name: 'Stop' }).click();
-  await full.getByRole('button', { name: 'Add file' }).waitFor();
-  await full.waitForTimeout(1500);
-  check('a stopped upload leaves nothing behind', (await officialFile('big.bin')) === null);
-  await attach(join(dir, 'big.bin'));
-  await full.getByRole('button', { name: 'Delete big.bin' }).waitFor({ timeout: 60_000 });
-  const seen = await full.evaluate(() => /** @type {any} */ (window).seen);
-  check(
-    'the upload shows progress',
-    seen.some((/** @type {string} */ t) => /^Uploading… [1-9]\d?%$/.test(t)),
-  );
-  const bigFile = await officialFile('big.bin');
-  check('a 70 MB attachment reads back', bigFile?.plain.equals(big) === true);
-  if (shots) await full.screenshot({ path: join(shots, 'attachments.png') });
+    // Record the progress texts, and stop the first try on the way.
+    await full.evaluate(() => {
+      const seen = /** @type {string[]} */ ([]);
+      Object.assign(window, { seen });
+      new MutationObserver(() => {
+        const text = document.querySelector('.upload .small')?.textContent;
+        if (text && seen.at(-1) !== text) seen.push(text);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await attach(join(dir, 'big.bin'));
+    if (shots) await full.screenshot({ path: join(shots, 'attachment-upload.png') });
+    await full.getByRole('button', { name: 'Stop' }).click();
+    await full.getByRole('button', { name: 'Add file' }).waitFor();
+    await full.waitForTimeout(1500);
+    check('a stopped upload leaves nothing behind', (await officialFile('big.bin')) === null);
+    await attach(join(dir, 'big.bin'));
+    await full.getByRole('button', { name: 'Delete big.bin' }).waitFor({ timeout: 60_000 });
+    const seen = await full.evaluate(() => /** @type {any} */ (window).seen);
+    check(
+      'the upload shows progress',
+      seen.some((/** @type {string} */ t) => /^Uploading… [1-9]\d?%$/.test(t)),
+    );
+    const bigFile = await officialFile('big.bin');
+    check('a 70 MB attachment reads back', bigFile?.plain.equals(big) === true);
+    if (shots) await full.screenshot({ path: join(shots, 'attachments.png') });
 
-  // Download it from the item, through the browser.
-  const reader = await context.newPage();
-  await reader.goto(`${popupUrl}?full=1&view=item&id=${local.id}`);
-  const downloading = reader.waitForEvent('download', { timeout: 60_000 });
-  await reader.getByRole('button', { name: 'Download big.bin' }).click();
-  const downloaded = await readFile(await (await downloading).path());
-  check('a 70 MB attachment downloads', downloaded.equals(big));
-  await reader.close();
+    // Download it from the item, through the browser.
+    const reader = await context.newPage();
+    await reader.goto(`${popupUrl}?full=1&view=item&id=${local.id}`);
+    const downloading = reader.waitForEvent('download', { timeout: 60_000 });
+    await reader.getByRole('button', { name: 'Download big.bin' }).click();
+    const downloaded = await readFile(await (await downloading).path());
+    check('a 70 MB attachment downloads', downloaded.equals(big));
+    await reader.close();
 
-  // Delete both; the edit typed before the uploads still saves, with no conflict.
-  for (const name of ['big.bin', 'Tax ünïcode.txt']) {
-    await full.getByRole('button', { name: `Delete ${name}` }).click();
-    await full.getByRole('button', { name: 'Delete file' }).click();
-    await full.getByRole('button', { name: `Delete ${name}` }).waitFor({ state: 'detached' });
+    // Delete both; the edit typed before the uploads still saves, with no conflict.
+    for (const name of ['big.bin', 'Tax ünïcode.txt']) {
+      await full.getByRole('button', { name: `Delete ${name}` }).click();
+      await full.getByRole('button', { name: 'Delete file' }).click();
+      await full.getByRole('button', { name: `Delete ${name}` }).waitFor({ state: 'detached' });
+    }
+    await full.getByRole('button', { name: 'Save', exact: true }).click();
+    await full.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+    server = await officialRead();
+    const kept = server.views.get(local.id);
+    check(
+      'deleted attachments are gone, and the open edit saved',
+      kept?.notes === 'typed before the upload' &&
+        kept.attachments?.length === 1 &&
+        kept.attachments[0].fileName === 'hello.txt',
+    );
+    await full.close();
+
+    // An organization item, encrypted with the organization key.
+    const wiki = (await send('vault:search', { query: 'Team Wiki' })).data[0];
+    const wikiEdit = (await send('vault:edit', { id: wiki.id })).data;
+    wikiEdit.draft.name = 'Team Wiki (edited)';
+    const wikiSaved = await send('vault:save', {
+      id: wiki.id,
+      draft: wikiEdit.draft,
+      revisionDate: wikiEdit.revisionDate,
+    });
+    server = await officialRead();
+    check(
+      'organization item edit reads back in the official client',
+      wikiSaved.ok &&
+        server.views.get(wiki.id)?.name === 'Team Wiki (edited)' &&
+        server.views.get(wiki.id)?.login?.password === 'team-secret-1',
+    );
+
+    // The same item's collections, from the item view (issue #5): add one, then leave the other.
+    const wikiRaw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+    const orgKey = pc.decapsulate_key_unsigned(
+      server.sync.profile.organizations[0].key,
+      pc.unwrap_decapsulation_key(server.sync.profile.privateKey, official.userKey),
+    );
+    const extraName = `Extra ${stamp}`;
+    const extra = await call(`/api/organizations/${wikiRaw.organizationId}/collections`, {
+      method: 'POST',
+      headers: { ...official.auth, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: pc.symmetric_encrypt_string(extraName, orgKey),
+        groups: [],
+        users: [],
+      }),
+    });
+    await send('vault:sync', undefined);
+    await popup.reload();
+    await popup.getByLabel('Search vault', { exact: true }).fill('Team Wiki (edited)');
+    await popup.getByText('Team Wiki (edited)', { exact: true }).first().click();
+    await popup.getByRole('button', { name: 'Change collections' }).click();
+    await popup.getByLabel(extraName, { exact: true }).check();
+    if (shots) await popup.screenshot({ path: join(shots, 'collections.png') });
+    await popup.getByRole('button', { name: 'Save', exact: true }).click();
+    await popup.getByText('Collections changed').waitFor();
+    server = await officialRead();
+    const inBoth = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+    check(
+      'item added to a second collection',
+      [...inBoth.collectionIds].sort().join() ===
+        [...wikiRaw.collectionIds, extra.id].sort().join() && inBoth.name === wikiRaw.name,
+    );
+    await popup.getByRole('button', { name: 'Change collections' }).click();
+    await popup.getByLabel('Engineering', { exact: true }).uncheck();
+    await popup.getByRole('button', { name: 'Save', exact: true }).click();
+    await popup.getByText(`Acme · ${extraName}`, { exact: true }).waitFor();
+    server = await officialRead();
+    const inExtra = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+    check(
+      'item removed from its first collection, and still opens',
+      inExtra.collectionIds.join() === extra.id &&
+        server.views.get(wiki.id)?.login?.password === 'team-secret-1',
+    );
+    const none = await send('vault:set-collections', { id: wiki.id, collectionIds: [] });
+    check('the last collection can’t be removed', /at least one collection/.test(none.error));
+    await popup.getByRole('button', { name: 'Back' }).click();
   }
-  await full.getByRole('button', { name: 'Save', exact: true }).click();
-  await full.getByRole('button', { name: 'Edit', exact: true }).waitFor();
-  server = await officialRead();
-  const kept = server.views.get(local.id);
-  check(
-    'deleted attachments are gone, and the open edit saved',
-    kept?.notes === 'typed before the upload' &&
-      kept.attachments?.length === 1 &&
-      kept.attachments[0].fileName === 'hello.txt',
-  );
-  await full.close();
-
-  // An organization item, encrypted with the organization key.
-  const wiki = (await send('vault:search', { query: 'Team Wiki' })).data[0];
-  const wikiEdit = (await send('vault:edit', { id: wiki.id })).data;
-  wikiEdit.draft.name = 'Team Wiki (edited)';
-  const wikiSaved = await send('vault:save', {
-    id: wiki.id,
-    draft: wikiEdit.draft,
-    revisionDate: wikiEdit.revisionDate,
-  });
-  server = await officialRead();
-  check(
-    'organization item edit reads back in the official client',
-    wikiSaved.ok &&
-      server.views.get(wiki.id)?.name === 'Team Wiki (edited)' &&
-      server.views.get(wiki.id)?.login?.password === 'team-secret-1',
-  );
-
-  // The same item's collections, from the item view (issue #5): add one, then leave the other.
-  const wikiRaw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
-  const orgKey = pc.decapsulate_key_unsigned(
-    server.sync.profile.organizations[0].key,
-    pc.unwrap_decapsulation_key(server.sync.profile.privateKey, official.userKey),
-  );
-  const extraName = `Extra ${stamp}`;
-  const extra = await call(`/api/organizations/${wikiRaw.organizationId}/collections`, {
-    method: 'POST',
-    headers: { ...official.auth, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      name: pc.symmetric_encrypt_string(extraName, orgKey),
-      groups: [],
-      users: [],
-    }),
-  });
-  await send('vault:sync', undefined);
-  await popup.reload();
-  await popup.getByLabel('Search vault', { exact: true }).fill('Team Wiki (edited)');
-  await popup.getByText('Team Wiki (edited)', { exact: true }).first().click();
-  await popup.getByRole('button', { name: 'Change collections' }).click();
-  await popup.getByLabel(extraName, { exact: true }).check();
-  if (shots) await popup.screenshot({ path: join(shots, 'collections.png') });
-  await popup.getByRole('button', { name: 'Save', exact: true }).click();
-  await popup.getByText('Collections changed').waitFor();
-  server = await officialRead();
-  const inBoth = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
-  check(
-    'item added to a second collection',
-    [...inBoth.collectionIds].sort().join() ===
-      [...wikiRaw.collectionIds, extra.id].sort().join() && inBoth.name === wikiRaw.name,
-  );
-  await popup.getByRole('button', { name: 'Change collections' }).click();
-  await popup.getByLabel('Engineering', { exact: true }).uncheck();
-  await popup.getByRole('button', { name: 'Save', exact: true }).click();
-  await popup.getByText(`Acme · ${extraName}`, { exact: true }).waitFor();
-  server = await officialRead();
-  const inExtra = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
-  check(
-    'item removed from its first collection, and still opens',
-    inExtra.collectionIds.join() === extra.id &&
-      server.views.get(wiki.id)?.login?.password === 'team-secret-1',
-  );
-  const none = await send('vault:set-collections', { id: wiki.id, collectionIds: [] });
-  check('the last collection can’t be removed', /at least one collection/.test(none.error));
-  await popup.getByRole('button', { name: 'Back' }).click();
 
   // Another client changes the item; saving the stale copy is a conflict, then overwrite works.
   const stale = (await send('vault:edit', { id: created.id })).data;
@@ -647,16 +661,41 @@ try {
 
   // Folders and moving items.
   const folder = (await send('folder:create', { name: 'Vibepass folder' })).data;
-  await send('vault:organize', { id: created.id, folderId: folder.id, favorite: true });
+  const organized = await send('vault:organize', {
+    id: created.id,
+    folderId: folder.id,
+    favorite: true,
+  });
   await send('folder:rename', { id: folder.id, name: 'Renamed folder' });
   server = await officialRead();
   const movedRaw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === created.id);
-  check(
-    'folder create, rename, and move',
-    server.folders.get(folder.id) === 'Renamed folder' &&
-      movedRaw.folderId === folder.id &&
-      movedRaw.favorite === true,
-  );
+  if (partialBroken) {
+    // Bitwarden Lite on SQLite fails the partial update behind organize (UpdatePartialAsync
+    // without SQL Server), so the move reports the server error and the item stays put;
+    // folder writes themselves still work. If organize ever succeeds here, the server
+    // fixed partial updates and this flag should come off.
+    console.log(
+      organized.ok
+        ? 'organize unexpectedly succeeded; --partial-broken may no longer be needed'
+        : `organize error (expected): ${String(organized.error)}`,
+    );
+    check(
+      'folder create and rename; move refused by the known partial-update failure',
+      organized.ok === false &&
+        typeof organized.error === 'string' &&
+        organized.error.length > 0 &&
+        server.folders.get(folder.id) === 'Renamed folder' &&
+        movedRaw?.folderId !== folder.id &&
+        movedRaw?.favorite !== true,
+    );
+  } else {
+    check(
+      'folder create, rename, and move',
+      server.folders.get(folder.id) === 'Renamed folder' &&
+        movedRaw.folderId === folder.id &&
+        movedRaw.favorite === true,
+    );
+  }
   await send('folder:delete', { id: folder.id });
   server = await officialRead();
   check(

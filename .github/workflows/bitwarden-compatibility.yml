@@ -1,0 +1,138 @@
+name: Bitwarden compatibility
+# The real Bitwarden server (Lite, the single-container deployment), license-free: without a
+# license file self-hosted Bitwarden has no organizations or premium features, so this job
+# covers the personal vault only (the Vaultwarden job covers orgs, collections, attachments).
+# Too heavy for every commit: release tags, manual dispatch, and a weekly run that also
+# tests the latest Lite image. Needs the BITWARDEN_INSTALLATION_ID and
+# BITWARDEN_INSTALLATION_KEY repository secrets (free, from https://bitwarden.com/host/).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '43 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the installation secrets exist
+        env:
+          BITWARDEN_INSTALLATION_ID: ${{ secrets.BITWARDEN_INSTALLATION_ID }}
+          BITWARDEN_INSTALLATION_KEY: ${{ secrets.BITWARDEN_INSTALLATION_KEY }}
+        run: |
+          missing=0
+          for name in BITWARDEN_INSTALLATION_ID BITWARDEN_INSTALLATION_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set. Generate an installation ID and key at https://bitwarden.com/host/ and add them as repository secrets named BITWARDEN_INSTALLATION_ID and BITWARDEN_INSTALLATION_KEY."
+              missing=1
+            fi
+          done
+          exit "$missing"
+  lite:
+    needs: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The weekly latest lane receives the same installation pair as the pinned lane.
+        # Accepted: the pair only authenticates to Bitwarden's push relay and validates
+        # licenses — it grants no vault access, and the vaults here are disposable — and
+        # testing the unpinned upstream image is the point of the weekly run.
+        version: ${{ github.event_name == 'schedule' && fromJSON('["2026.11.3","latest"]') || fromJSON('["2026.11.3"]') }}
+    services:
+      bitwarden:
+        image: ghcr.io/bitwarden/lite:${{ matrix.version }}
+        env:
+          BW_DOMAIN: 127.0.0.1
+          BW_DB_PROVIDER: sqlite
+          BW_ENABLE_SSL: 'false'
+          BW_INSTALLATION_ID: ${{ secrets.BITWARDEN_INSTALLATION_ID }}
+          BW_INSTALLATION_KEY: ${{ secrets.BITWARDEN_INSTALLATION_KEY }}
+          BACKUP_DB: '0'
+          globalSettings__baseServiceUri__vault: http://127.0.0.1:8080
+          globalSettings__enableEmailVerification: 'false'
+          globalSettings__enableNewDeviceVerification: 'false'
+          globalSettings__disableUserRegistration: 'false'
+        # Loopback only: every client here connects via 127.0.0.1, and registration is
+        # open with verification disabled, so don't publish on all runner interfaces.
+        ports: ['127.0.0.1:8080:8080']
+    env:
+      SERVER: http://127.0.0.1:8080
+      SITE: http://127.0.0.1:8090/login
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shared check environment
+        # NODE_PATH and the TOTP file live under the runner temp dir, which job-level
+        # env can't reference; hand them to later steps through GITHUB_ENV.
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/driver/node_modules" >> "$GITHUB_ENV"
+          echo "VIBEPASS_TEST_TOTP_FILE=$RUNNER_TEMP/test-totp" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install the browser test driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/driver" playwright@1.62.1
+          "$RUNNER_TEMP/driver/node_modules/.bin/playwright" install --with-deps chromium firefox
+      - name: Wait for Bitwarden Lite
+        run: |
+          # /alive is answered by nginx alone, so poll the API and identity services:
+          # first boot runs database migrations before they answer. Several minutes is
+          # normal; give it five.
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/api/config >/dev/null &&
+               curl -fsS http://127.0.0.1:8080/identity/.well-known/openid-configuration >/dev/null; then
+              echo "Bitwarden Lite is up after $((i * 5))s of polling"
+              curl -fsS http://127.0.0.1:8080/api/config
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Bitwarden Lite did not come up within five minutes"
+          docker ps -a
+          docker logs "$(docker ps -aq --filter ancestor=ghcr.io/bitwarden/lite:${{ matrix.version }} | head -1)" || true
+          exit 1
+      # Setup, then one step per check with !cancelled(): a failing check must not hide
+      # the results of the independent ones after it. SSH sync runs last; it adds an
+      # item, so it can't skew the other checks' counts.
+      - name: Set up the disposable accounts
+        run: |
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "VIBEPASS_TEST_PASSWORD=$password" >> "$GITHUB_ENV"
+          export VIBEPASS_TEST_PASSWORD="$password"
+          node scripts/dev/register-account.mjs "$SERVER" test@example.test
+          node scripts/dev/seed-vault.mjs "$SERVER" test@example.test "$SITE" --personal
+          node scripts/dev/register-account.mjs "$SERVER" otp@example.test argon2id
+          node scripts/dev/seed-vault.mjs "$SERVER" otp@example.test "$SITE" --two-factor --personal
+      - name: Firefox check
+        if: ${{ !cancelled() }}
+        run: node scripts/dev/firefox-check.mjs "$SERVER" test@example.test --personal
+      - name: Live check
+        if: ${{ !cancelled() }}
+        run: node scripts/dev/live-check.mjs "$SERVER" test@example.test otp@example.test --personal
+      - name: Inline menu check
+        if: ${{ !cancelled() }}
+        run: node scripts/dev/inline-menu-check.mjs "$SERVER" test@example.test
+      - name: Write check
+        if: ${{ !cancelled() }}
+        # --partial-broken: Lite on SQLite fails PUT /ciphers/{id}/partial, so the
+        # folder-move section expects that server error instead of success.
+        run: node scripts/dev/write-check.mjs "$SERVER" test@example.test --personal --partial-broken
+      - name: Passkey check
+        if: ${{ !cancelled() }}
+        run: node scripts/dev/passkey-check.mjs "$SERVER" test@example.test
+      - name: SSH sync check
+        if: ${{ !cancelled() }}
+        run: node scripts/dev/ssh-sync-check.mjs "$SERVER" test@example.test
+      - name: Bitwarden Lite logs on failure
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs "$(docker ps -aq --filter ancestor=ghcr.io/bitwarden/lite:${{ matrix.version }} | head -1)" || true

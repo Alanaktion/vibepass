@@ -20,8 +20,11 @@ Last updated: 2026-11-26 (basic passkeys pulled forward from Later).
 - Setup explains server access before the browser prompt and shows a dismissible shortcut and
   fill tour after login.
 - CI has a pinned Vaultwarden compatibility job, a weekly latest-version run, and a workflow
-  for reproducible unsigned packages. Privacy, threat model, permission justifications, server
-  coverage, feedback, and disclosure materials are linked from the README.
+  for reproducible unsigned packages. A Bitwarden Lite compatibility job (release tags,
+  manual dispatch, weekly) covers the personal vault against the real server; license-free
+  self-hosted Bitwarden has no organizations or premium features, so orgs, collections, and
+  attachments stay Vaultwarden-covered. Privacy, threat model, permission justifications,
+  server coverage, feedback, and disclosure materials are linked from the README.
 - A temporary Firefox 153 add-on passed login, five-item sync, lock, unlock, and search against
   Vaultwarden 1.37.5. The repeatable smoke test runs in the compatibility workflow.
 - Release gates still include self-hosted Bitwarden and Firefox live parity, daily-use trials,

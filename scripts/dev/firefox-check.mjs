@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const { firefox } = createRequire(import.meta.url)('playwright');
-const [serverUrl, email] = process.argv.slice(2);
+// --personal: the vault was seeded without the organization item (license-free Bitwarden).
+const personal = process.argv.includes('--personal');
+const [serverUrl, email] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const masterPassword = process.env.VIBEPASS_TEST_PASSWORD;
 if (!serverUrl || new URL(serverUrl).hostname !== '127.0.0.1' || !email || !masterPassword) {
   throw new Error('Use a seeded loopback server, test email, and VIBEPASS_TEST_PASSWORD');
@@ -63,8 +65,10 @@ try {
     };
     let passed = false;
     try {
-      const status = await send('vault:login', fixture);
-      if (status.itemCount !== 5 || status.state !== 'unlocked') throw Error('Unexpected vault');
+      const { expectedItems, ...login } = fixture;
+      const status = await send('vault:login', login);
+      if (status.itemCount !== expectedItems || status.state !== 'unlocked')
+        throw Error('Unexpected vault');
       await send('vault:lock');
       if ((await send('vault:status')).state !== 'locked') throw Error('Lock failed');
       await send('vault:unlock', { masterPassword: fixture.masterPassword });
@@ -84,7 +88,7 @@ try {
     '(' +
       exercise.toString() +
       ')(' +
-      JSON.stringify({ serverUrl, email, masterPassword }) +
+      JSON.stringify({ serverUrl, email, masterPassword, expectedItems: personal ? 4 : 5 }) +
       ',' +
       JSON.stringify(endpoint) +
       ');',
@@ -127,7 +131,9 @@ try {
         throw Error('Firefox check timed out');
       }),
     ]);
-    console.log('PASS Firefox login, five-item sync, lock, unlock, and search');
+    console.log(
+      `PASS Firefox login, ${personal ? 'four' : 'five'}-item sync, lock, unlock, and search`,
+    );
   } finally {
     socket.close();
   }
