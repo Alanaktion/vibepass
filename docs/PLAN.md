@@ -231,7 +231,8 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   changes its collections with `collections_v2` alone, with no re-encryption. Permissions
 >   follow Bitwarden's: "Edit items" and "Manage collection" can add and remove, "Edit items,
 >   hidden passwords" can only add. An item left only in collections the user can't see drops
->   out of the view. `write-check.mjs` passed 26 of 26 on Vaultwarden 1.37.5.
+>   out of the view. Read-only collections the item is in are kept but left out of the request,
+>   because Vaultwarden refuses a change that names them. `write-check.mjs` passed 26 of 26 on Vaultwarden 1.37.5.
 > - **Cards and identities (2026-11-26):** created and edited in the popup (the + menu offers
 >   login, note, card, identity). Round trips with Bitwarden's `CiphersClient` in
 >   `tests/encrypt.test.ts`, both directions, keeping unknown card fields. Master password

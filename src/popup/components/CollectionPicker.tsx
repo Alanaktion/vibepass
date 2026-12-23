@@ -11,12 +11,14 @@ export function CollectionChecks({
   collections,
   saved,
   selected,
+  disabled = false,
   onChange,
 }: {
   collections: SaveCollection[];
   /** The collections the item is in now. */
   saved: string[];
   selected: string[];
+  disabled?: boolean;
   onChange: (collectionIds: string[]) => void;
 }) {
   const shown = collections.filter((c) => !c.readOnly || saved.includes(c.id));
@@ -28,7 +30,7 @@ export function CollectionChecks({
           <input
             type="checkbox"
             checked={selected.includes(c.id)}
-            disabled={c.readOnly || (c.noRemove && saved.includes(c.id))}
+            disabled={disabled || c.readOnly || (c.noRemove && saved.includes(c.id))}
             onChange={(e) => {
               onChange(
                 e.currentTarget.checked ? [...selected, c.id] : selected.filter((x) => x !== c.id),
@@ -97,9 +99,9 @@ export function CollectionsDialog({
         aria-modal="true"
         aria-label="Change collections"
         ref={(el) => {
-          // Start on the first collection that can change, once, when the dialog opens.
+          // Start on the first collection that can change, or on Cancel when none can.
           if (el && !el.contains(document.activeElement)) {
-            el.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus();
+            el.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus();
           }
         }}
         onKeyDown={(e) => {
@@ -126,6 +128,7 @@ export function CollectionsDialog({
               collections={target.collections}
               saved={item.collectionIds}
               selected={selected}
+              disabled={busy}
               onChange={(ids) => {
                 onToggle([
                   ...item.collectionIds.filter((id) => !ids.includes(id)),

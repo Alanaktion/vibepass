@@ -304,8 +304,15 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
     return json(200, thin);
   }
   if (action === 'collections_v2') {
-    cipher.collectionIds = body?.collectionIds as string[];
-    return json(200, { unavailable: false, cipher });
+    // As seen on Vaultwarden 1.37.5: naming a read-only collection is refused, even one the item
+    // is in; left out, it stays; and the answer doesn't list it.
+    const asked = body?.collectionIds as string[];
+    const readOnly = (c: string) => sync.collections?.find((x) => x.id === c)?.readOnly === true;
+    if (asked.some(readOnly)) {
+      return json(400, { message: 'No rights to modify the collection' });
+    }
+    cipher.collectionIds = [...(cipher.collectionIds ?? []).filter(readOnly), ...asked];
+    return json(200, { unavailable: false, cipher: { ...cipher, collectionIds: asked } });
   }
   // The route older servers have: it answers with the item itself.
   if (action === 'collections') {

@@ -1886,13 +1886,13 @@ export class VaultService {
         owner.organizationId !== null &&
         (before.size !== collectionIds.length || collectionIds.some((id) => !before.has(id)));
       if (changed) {
-        const answer = await api.updateCipherCollections(request.id, collectionIds);
-        if (answer.unavailable) {
-          // The user moved it somewhere they can't see; the next sync drops it from the view.
-          await this.runSync(true);
+        const answer = await this.sendCollections(api, request.id, collectionIds);
+        if (!answer) {
+          // The user may have moved it somewhere they can't see.
+          await this.settleVisibility(request.id);
           return request.id;
         }
-        saved = { ...saved, ...(answer.cipher ?? {}) };
+        saved = { ...saved, ...answer };
       }
     }
     // Some servers leave collections (and a moved item's folder) out of the answer.
@@ -2021,6 +2021,42 @@ export class VaultService {
   }
 
   /**
+   * Send an item's new collections. Read-only ones are left out of the request: the server keeps
+   * them anyway, and Vaultwarden refuses the whole change when they're in it. Its answer leaves
+   * them out too, so they are put back. Null when the answer names no collection the user can
+   * see, which `settleVisibility` sorts out.
+   */
+  private async sendCollections(
+    api: ApiClient,
+    id: string,
+    collectionIds: string[],
+  ): Promise<(Partial<CipherResponse> & { collectionIds: string[] }) | null> {
+    const known = new Map(this.vault.collections.map((c) => [c.id, c]));
+    const kept = collectionIds.filter((c) => known.get(c)?.readOnly);
+    const answer = await api.updateCipherCollections(
+      id,
+      collectionIds.filter((c) => !kept.includes(c)),
+    );
+    if (answer.unavailable || answer.cipher?.collectionIds?.length === 0) return null;
+    // An answer without collections means the ones we asked for.
+    const saved = [...new Set([...kept, ...(answer.cipher?.collectionIds ?? collectionIds)])];
+    if (!saved.some((c) => known.has(c))) return null;
+    return { ...answer.cipher, collectionIds: saved };
+  }
+
+  /**
+   * Whether the user can still see an item after its collections changed. Vaultwarden answers
+   * with an empty collection list when they can't, but that could also be a server that doesn't
+   * fill the list in. A sync tells which, though not one that was already running: it may have
+   * read the vault before the change.
+   */
+  private async settleVisibility(id: string): Promise<boolean> {
+    await this.syncing?.catch(() => undefined);
+    await this.runSync(true);
+    return this.vault.summary(id) !== null;
+  }
+
+  /**
    * Change which collections an organization item is in, without re-encrypting it. Returns
    * whether the user can still see the item: it may be left only in collections they can't.
    */
@@ -2029,6 +2065,7 @@ export class VaultService {
     const raw = this.vault.raw(id);
     if (!raw) throw new Error('That item is no longer in your vault');
     if (!raw.organizationId) throw new Error('Only organization items have collections');
+    if (raw.deletedDate) throw new Error('Restore this item before editing it');
     if (raw.edit === false) throw new Error('You can’t edit this item');
     if (collectionIds.length === 0) {
       throw new Error('An organization item has to stay in at least one collection');
@@ -2038,9 +2075,9 @@ export class VaultService {
     if (before.size === next.collectionIds.length && next.collectionIds.every((c) => before.has(c)))
       return { visible: true };
 
-    let answer: Awaited<ReturnType<ApiClient['updateCipherCollections']>>;
+    let answer: Awaited<ReturnType<VaultService['sendCollections']>>;
     try {
-      answer = await api.updateCipherCollections(id, next.collectionIds);
+      answer = await this.sendCollections(api, id, next.collectionIds);
     } catch (error) {
       if (error instanceof ApiError && isPermissionError(error)) {
         throw new Error(
@@ -2050,37 +2087,18 @@ export class VaultService {
       }
       throw error;
     }
-    if (answer.cipher?.collectionIds?.length === 0) {
-      // Vaultwarden's answer for an item the user can no longer see, but it could also be a
-      // server that doesn't fill the list in. A sync tells which, but not one that was already
-      // running, since it may have read the vault before this change.
-      await this.syncing?.catch(() => undefined);
-      await this.runSync(true);
-      return { visible: this.vault.summary(id) !== null };
-    }
-    // An answer without collections means the ones we asked for.
-    const saved = answer.cipher?.collectionIds ?? next.collectionIds;
-    const visible =
-      !answer.unavailable && saved.some((c) => this.vault.collections.some((v) => v.id === c));
-    if (!visible) {
-      await this.applyChange(account, (sync) => ({
-        ...sync,
-        ciphers: sync.ciphers.filter((c) => c.id !== id),
-      }));
-      return { visible };
-    }
+    if (!answer) return { visible: await this.settleVisibility(id) };
     // The folder and favorite are the user's own and can't change here, so an answer that
     // leaves them empty doesn't clear them. They come from the copy we have now, which another
     // window may have changed while we waited.
     const current = this.vault.raw(id) ?? raw;
     await this.applyCipher(account, {
       ...current,
-      ...answer.cipher,
+      ...answer,
       folderId: current.folderId,
       favorite: current.favorite,
-      collectionIds: saved,
     });
-    return { visible };
+    return { visible: true };
   }
 
   /**
