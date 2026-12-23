@@ -1,8 +1,11 @@
 import { KdfType, type KdfConfig } from '../crypto/types';
 import type { ErrorCode } from '../shared/errors';
+import { fetchUpload, type UploadHooks, type Uploader } from '../shared/upload';
 import {
   TwoFactorProvider,
+  type AttachmentRequest,
   type AttachmentResponse,
+  type AttachmentUploadResponse,
   type AuthRequestResponse,
   type DeviceInfo,
   type CipherResponse,
@@ -99,10 +102,16 @@ export class ApiClient {
   readonly baseUrl: string;
   private accessToken: string | null = null;
   private readonly fetch: FetchLike;
+  private readonly upload: Uploader;
 
-  constructor(config: ServerConfig, fetchImpl: FetchLike = (input, init) => fetch(input, init)) {
+  constructor(
+    config: ServerConfig,
+    fetchImpl: FetchLike = (input, init) => fetch(input, init),
+    upload: Uploader = fetchUpload(fetchImpl),
+  ) {
     this.baseUrl = normalizeBaseUrl(config.baseUrl);
     this.fetch = fetchImpl;
+    this.upload = upload;
   }
 
   get identityUrl(): string {
@@ -361,6 +370,68 @@ export class ApiClient {
     body: { folderId: string | null; favorite: boolean },
   ): Promise<CipherResponse> {
     return this.write<CipherResponse>('PUT', `/ciphers/${encodeURIComponent(id)}/partial`, body);
+  }
+
+  /** The server's current copy of one item. */
+  async cipher(id: string): Promise<CipherResponse> {
+    return this.json<CipherResponse>(`${this.apiUrl}/ciphers/${encodeURIComponent(id)}/details`, {
+      headers: this.authHeaders(),
+    });
+  }
+
+  /** Reserve a place for an attachment. The encrypted file follows with `uploadAttachment`. */
+  async createAttachment(
+    cipherId: string,
+    body: AttachmentRequest,
+  ): Promise<AttachmentUploadResponse> {
+    const path = `/ciphers/${encodeURIComponent(cipherId)}/attachment/v2`;
+    return this.write<AttachmentUploadResponse>('POST', path, body);
+  }
+
+  /**
+   * Send an encrypted file to the server itself ("direct" upload). Like the official clients,
+   * this uses the API's own address and not the `url` in the answer, so the token can't be sent
+   * anywhere else.
+   */
+  async uploadAttachment(
+    cipherId: string,
+    attachmentId: string,
+    fileName: string,
+    data: Blob,
+    hooks: UploadHooks = {},
+  ): Promise<void> {
+    const reply = await this.upload(
+      {
+        url: `${this.apiUrl}/ciphers/${encodeURIComponent(cipherId)}/attachment/${encodeURIComponent(attachmentId)}`,
+        headers: { ...this.authHeaders(), 'Bitwarden-Client-Version': CLIENT_VERSION },
+        field: 'data',
+        fileName,
+        data,
+      },
+      hooks,
+    );
+    if (reply.status === 0) throw new ApiError(`Could not reach ${this.baseUrl}`, 0);
+    if (reply.status >= 200 && reply.status < 300) return;
+    let body: unknown = null;
+    try {
+      body = JSON.parse(reply.body);
+    } catch {
+      // Not from the vault server: often a proxy in front of it with a smaller limit.
+      if (reply.status === 413) {
+        throw new ApiError(
+          'Your server refused a file this large. A proxy in front of it may have a lower limit.',
+          413,
+        );
+      }
+    }
+    throw errorFrom(reply.status, body);
+  }
+
+  async deleteAttachment(cipherId: string, attachmentId: string): Promise<void> {
+    await this.writeEmpty(
+      'DELETE',
+      `/ciphers/${encodeURIComponent(cipherId)}/attachment/${encodeURIComponent(attachmentId)}`,
+    );
   }
 
   /** Move an item to the trash. */

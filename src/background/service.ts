@@ -8,6 +8,7 @@ import {
 import {
   AUTH_REQUEST_AUTHENTICATE_AND_UNLOCK,
   TwoFactorProvider,
+  type AttachmentResponse,
   type CipherResponse,
   type DeviceInfo,
   type LoginChallenge,
@@ -17,6 +18,8 @@ import {
 import { kdfFromWire } from '../api/client';
 import {
   decryptAuthRequestKey,
+  decryptFile,
+  encryptFile,
   fingerprintPhrase,
   makeAccessCode,
   makeAuthRequestKeys,
@@ -33,7 +36,6 @@ import {
   encryptString,
   generate,
   generateForRules,
-  sdk,
   toBase64,
   unwrapKey,
   unwrapUserKey,
@@ -42,8 +44,11 @@ import {
 import { CodedError } from '../shared/errors';
 import { RepromptGrants } from './reprompt';
 import { log } from '../shared/log';
+import { MAX_ATTACHMENT_BYTES } from '../shared/attachment-port';
+import { UploadStoppedError, type UploadHooks } from '../shared/upload';
 import {
   NO_PIN,
+  type AttachmentChange,
   type LoginRequest,
   type PendingLoginView,
   type PinOptions,
@@ -109,6 +114,7 @@ import {
 import {
   CipherType,
   FieldType,
+  type AttachmentSummary,
   type CipherDetail,
   type EditableItem,
   type FolderSummary,
@@ -225,6 +231,8 @@ export interface FillData {
  */
 /** Most items one bulk action may change (issue #15). */
 const BULK_MAX = 1000;
+/** `fileUploadType` when the file goes to the vault server itself. */
+const DIRECT_UPLOAD = 0;
 /** Server calls a bulk action runs at once. */
 const BULK_PARALLEL = 4;
 
@@ -1653,7 +1661,7 @@ export class VaultService {
     id: string,
     attachmentId: string,
     auth: RepromptAuth = {},
-  ): Promise<{ fileName: string; base64: string }> {
+  ): Promise<{ fileName: string; bytes: Uint8Array }> {
     const item = await this.decryptItem(id, auth);
     const account = this.vault.currentAccount;
     const userKey = this.vault.key;
@@ -1672,9 +1680,9 @@ export class VaultService {
     const itemKey = await cipherKey(raw, ownerKey);
     const wrapped = meta.key ?? local.key;
     const fileKey = wrapped ? await unwrapKey(wrapped, itemKey) : itemKey;
-    const plain = (await sdk()).symmetric_decrypt_filedata(encrypted, fileKey);
+    const bytes = await decryptFile(encrypted, fileKey);
     this.assertKey(userKey);
-    return { fileName: local.fileName, base64: toBase64(plain) };
+    return { fileName: local.fileName, bytes };
   }
 
   // --- Writes (Phase 2) -------------------------------------------------------------------
@@ -1740,6 +1748,7 @@ export class VaultService {
         : null,
       owner: { organizationId: item.organizationId, collectionIds: [...item.collectionIds] },
       draft,
+      attachments: attachmentList(item),
     };
   }
 
@@ -1998,6 +2007,202 @@ export class VaultService {
     if (at === -1) draft.fields.push(field);
     else draft.fields[at] = field;
     await this.persistItem({ id, draft, revisionDate: item.revisionDate }, 'worker');
+  }
+
+  // --- Attachments ---------------------------------------------------------------------------
+
+  /**
+   * An item whose attachments the user may change, with its current server copy. Re-prompt items
+   * ask like the editor does; null only once this request has passed that check.
+   */
+  private async attachmentTarget(id: string, auth: RepromptAuth | null) {
+    const item = await this.decryptItem(id, auth);
+    const raw = this.vault.raw(id);
+    if (!raw) throw new Error('That item is no longer in your vault');
+    if (!item.canEdit) throw new Error('You can’t edit this item');
+    if (item.deletedDate) throw new Error('Restore this item before changing its attachments');
+    return { item, raw };
+  }
+
+  /**
+   * Encrypt a file with a key of its own (wrapped with the item's key) and add it to an item.
+   * The server first reserves a place for it, then takes the file; if the file doesn't arrive,
+   * the place is given up again so no broken attachment stays behind.
+   *
+   * @param read gets the file's content. Called only once the item is known to take it.
+   */
+  async addAttachment(
+    request: { id: string; fileName: string; size: number; revisionDate?: string | undefined },
+    read: () => Promise<Uint8Array>,
+    { onProgress, signal }: UploadHooks = {},
+    auth: RepromptAuth = {},
+  ): Promise<AttachmentChange> {
+    const { id } = request;
+    const { account, userKey } = await this.writer();
+    await this.attachmentTarget(id, auth);
+    const fileName = request.fileName.trim();
+    if (!fileName) throw new Error('That file has no name');
+    if (request.size > MAX_ATTACHMENT_BYTES) throw new Error('Files can be at most 500 MB');
+    const plain = await read();
+    this.assertKey(userKey);
+
+    // Asked for after reading, which can take a while, so the upload starts with a live token.
+    const api = await this.authedApi(account, userKey);
+    const { raw, place, encryptedName, data } = await this.reserveAttachment(
+      api,
+      userKey,
+      id,
+      fileName,
+      plain,
+      signal,
+    );
+    try {
+      if (place.fileUploadType !== DIRECT_UPLOAD) {
+        throw new Error('Your server stores attachments elsewhere, which isn’t supported yet');
+      }
+      await api.uploadAttachment(id, place.attachmentId, encryptedName, data, {
+        onProgress,
+        signal,
+      });
+    } catch (error) {
+      await api.deleteAttachment(id, place.attachmentId).catch(() => {
+        log.warn('could not remove an unfinished attachment');
+      });
+      // The item's revision moved on even so.
+      if (this.vault.key === userKey) {
+        await this.refreshCipher(account, userKey, id).catch(() => undefined);
+      }
+      throw error;
+    }
+    return this.attachmentsChanged(account, userKey, raw, request.revisionDate, [
+      ...(raw.attachments ?? []),
+      {
+        id: place.attachmentId,
+        fileName: encryptedName,
+        key: place.key,
+        size: data.size,
+        sizeName: null,
+      },
+    ]);
+  }
+
+  /**
+   * Encrypt a file for an item as it is now (reading a big file takes a while) and reserve its
+   * place. An attachment overwrites nothing, so when another device changed the item since the
+   * last sync, this syncs and tries once more instead of asking.
+   */
+  private async reserveAttachment(
+    api: ApiClient,
+    userKey: SymmetricKey,
+    id: string,
+    fileName: string,
+    plain: Uint8Array,
+    signal: AbortSignal | undefined,
+  ) {
+    for (let retried = false; ; retried = true) {
+      const { raw } = await this.attachmentTarget(id, null);
+      const ownerKey = ownerKeyFor(raw, userKey, this.vault.orgKeys);
+      if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
+      const itemKey = await cipherKey(raw, ownerKey);
+      const encryptedName = await encryptString(fileName, itemKey);
+      const file = await encryptFile(plain, itemKey);
+      this.assertKey(userKey);
+      if (signal?.aborted) throw new UploadStoppedError();
+      try {
+        const place = await api.createAttachment(id, {
+          key: file.key,
+          fileName: encryptedName,
+          fileSize: file.data.length,
+          lastKnownRevisionDate: raw.revisionDate,
+          adminRequest: false,
+        });
+        return {
+          raw,
+          place: { ...place, key: file.key },
+          encryptedName,
+          data: new Blob([file.data]),
+        };
+      } catch (error) {
+        if (!(error instanceof ConflictError) || retried) throw error;
+        await this.runSync(true);
+      }
+    }
+  }
+
+  /** Delete a file from an item, for good: attachments have no trash. */
+  async deleteAttachment(
+    request: { id: string; attachmentId: string; revisionDate?: string | undefined },
+    auth: RepromptAuth = {},
+  ): Promise<AttachmentChange> {
+    const { api, account, userKey } = await this.writer();
+    const { raw } = await this.attachmentTarget(request.id, auth);
+    if (!raw.attachments?.some((a) => a.id === request.attachmentId)) {
+      throw new Error('That attachment is no longer on this item');
+    }
+    await api.deleteAttachment(request.id, request.attachmentId);
+    return this.attachmentsChanged(
+      account,
+      userKey,
+      raw,
+      request.revisionDate,
+      (raw.attachments ?? []).filter((a) => a.id !== request.attachmentId),
+    );
+  }
+
+  /**
+   * Show the server's copy after an attachment change, and tell the editor where it stands.
+   *
+   * @param expected the attachments as they should be now. Shown when the server's copy can't be
+   *   fetched: the change itself worked, so it must not look like it failed (and be repeated).
+   */
+  private async attachmentsChanged(
+    account: Account,
+    userKey: SymmetricKey,
+    before: CipherResponse,
+    editorRevision: string | undefined,
+    expected: AttachmentResponse[],
+  ): Promise<AttachmentChange> {
+    let after: CipherResponse;
+    try {
+      after = await this.refreshCipher(account, userKey, before.id);
+    } catch (error) {
+      if (this.vault.key !== userKey) throw error;
+      log.warn('could not refresh an item after an attachment change');
+      // Keeps the old revision, so the next sync replaces it and a save before that asks.
+      const current = this.vault.raw(before.id) ?? before;
+      after = { ...current, attachments: expected };
+      await this.applyCipher(account, after);
+      void this.backgroundSync(true);
+    }
+    // Every edit re-encrypts the name with a new IV, so the same name means the same content.
+    const sameContent = before.revisionDate === editorRevision && before.name === after.name;
+    const item = await this.decryptItem(before.id, null);
+    return {
+      attachments: attachmentList(item),
+      revisionDate: sameContent ? after.revisionDate : (editorRevision ?? null),
+    };
+  }
+
+  /** Replace one cached item with the server's current copy. */
+  private async refreshCipher(
+    account: Account,
+    userKey: SymmetricKey,
+    id: string,
+  ): Promise<CipherResponse> {
+    // An upload can outlast the access token, so ask for a client again.
+    const api = await this.authedApi(account, userKey);
+    const cipher = await api.cipher(id);
+    this.assertKey(userKey);
+    await this.syncing?.catch(() => undefined);
+    // Attachments don't change collections, and Vaultwarden's answers for one item can leave out
+    // read-only ones, so keep the list from the last sync.
+    const collectionIds = this.vault.raw(id)?.collectionIds ?? cipher.collectionIds;
+    await this.applyCipher(account, {
+      ...cipher,
+      ...(collectionIds === undefined ? {} : { collectionIds }),
+    });
+    this.assertKey(userKey);
+    return cipher;
   }
 
   /** Favorite or move an item without re-encrypting it. */
@@ -2318,6 +2523,10 @@ export class VaultService {
     const cached = await this.deps.cache.read(account.userId);
     if (cached) await this.showVault(cached);
   }
+}
+
+function attachmentList(item: DecryptedCipher): AttachmentSummary[] {
+  return item.attachments.map(({ id, fileName, sizeName }) => ({ id, fileName, sizeName }));
 }
 
 /**

@@ -195,8 +195,8 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     'vault:item': ({ id, ...auth }) => service.item(id, auth),
     'vault:reveal': ({ id, fieldId, ...auth }) => service.reveal(id, fieldId, auth),
     'vault:totp': ({ id, ...auth }) => service.totp(id, auth),
-    'vault:attachment': ({ id, attachmentId, ...auth }) =>
-      service.attachment(id, attachmentId, auth),
+    'vault:delete-attachment': ({ id, attachmentId, revisionDate, ...auth }) =>
+      service.deleteAttachment({ id, attachmentId, revisionDate }, auth),
 
     'autofill:fill': (request, sender) => {
       notOwnTab(request.tabId, sender);

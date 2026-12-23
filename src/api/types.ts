@@ -243,3 +243,22 @@ export interface ServerConfig {
   /** Base URL of the self-hosted server, e.g. https://vault.example.com */
   baseUrl: string;
 }
+
+/** Metadata sent before an attachment's file. */
+export interface AttachmentRequest {
+  /** A key made for this file, wrapped with the item's key. */
+  key: string;
+  /** EncString, encrypted with the item's key. */
+  fileName: string;
+  /** Size of the encrypted file, in bytes. */
+  fileSize: number;
+  lastKnownRevisionDate: string;
+  adminRequest: boolean;
+}
+
+export interface AttachmentUploadResponse {
+  attachmentId: string;
+  /** 0: send the file to the server itself. 1: to Azure storage (Bitwarden's cloud). */
+  fileUploadType: number;
+  url?: string | null;
+}
