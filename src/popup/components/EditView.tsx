@@ -20,6 +20,7 @@ import { pw } from '../actions';
 import { usePopup } from '../context';
 import { trackUnsaved } from '../unsaved';
 import { errorMessage, hasMod, modLabel, withReprompt } from '../lib';
+import { CollectionChecks } from './CollectionPicker';
 import { CardFields, IdentityFields, SecretInput } from './DetailsEditor';
 import { IconButton } from './IconButton';
 import { isProviderField, prepareProviderFields, SignInWithEditor } from './SignInWithEditor';
@@ -621,9 +622,6 @@ function OwnerPicker({
   // My vault is offered unless this browser hides it; an item already there keeps it.
   const offerPersonal = fixedOrg === null && (personal || Boolean(savedOwner));
   const target = targets.find((t) => t.id === owner.organizationId);
-  const kept = new Set(savedOwner?.collectionIds ?? []);
-  // Collections the user can add to, plus read-only ones the item is already in (shown locked).
-  const collections = (target?.collections ?? []).filter((c) => !c.readOnly || kept.has(c.id));
 
   return (
     <>
@@ -653,28 +651,14 @@ function OwnerPicker({
         </select>
       </label>
       {target && (
-        <fieldset>
-          <legend>Collections</legend>
-          {collections.map((c) => (
-            <label class="check" key={c.id}>
-              <input
-                type="checkbox"
-                checked={owner.collectionIds.includes(c.id)}
-                disabled={c.readOnly}
-                onChange={(e) => {
-                  const on = e.currentTarget.checked;
-                  onChange({
-                    ...owner,
-                    collectionIds: on
-                      ? [...owner.collectionIds, c.id]
-                      : owner.collectionIds.filter((x) => x !== c.id),
-                  });
-                }}
-              />
-              {c.name}
-            </label>
-          ))}
-        </fieldset>
+        <CollectionChecks
+          collections={target.collections}
+          saved={savedOwner?.collectionIds ?? []}
+          selected={owner.collectionIds}
+          onChange={(collectionIds) => {
+            onChange({ ...owner, collectionIds });
+          }}
+        />
       )}
       {!fixedOrg && savedOwner && target && (
         <p class="muted small">

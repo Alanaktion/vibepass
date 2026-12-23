@@ -307,6 +307,11 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
     cipher.collectionIds = body?.collectionIds as string[];
     return json(200, { unavailable: false, cipher });
   }
+  // The route older servers have: it answers with the item itself.
+  if (action === 'collections') {
+    cipher.collectionIds = body?.collectionIds as string[];
+    return json(200, cipher);
+  }
   if (action === 'partial') {
     cipher.folderId = (body?.folderId as string | null) ?? null;
     cipher.favorite = Boolean(body?.favorite);

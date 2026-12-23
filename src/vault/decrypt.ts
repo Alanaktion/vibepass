@@ -142,6 +142,7 @@ export async function decryptVault(
         organizationId: collection.organizationId,
         name: await decryptString(collection.name, key),
         readOnly: collection.readOnly === true,
+        noRemove: collection.hidePasswords === true && collection.manage !== true,
       });
     } catch {
       // Same as folders.
@@ -544,6 +545,8 @@ export function toDetail(
     favorite: item.favorite,
     folder: names.folders.find((f) => f.id === item.folderId)?.name ?? null,
     organization,
+    organizationId: item.organizationId,
+    collectionIds: [...item.collectionIds],
     collections: item.collectionIds
       .map((cid) => names.collections.find((c) => c.id === cid)?.name)
       .filter((n): n is string => Boolean(n)),

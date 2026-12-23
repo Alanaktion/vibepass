@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Folder as FolderIcon,
+  Library,
   Maximize2,
   Pencil,
   RotateCcw,
@@ -16,7 +17,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
 import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
-import type { CipherDetail, DetailField, FolderSummary } from '../../vault/types';
+import type { CipherDetail, DetailField, FolderSummary, SaveTarget } from '../../vault/types';
 import { fillItem, openFullView, pw, signIn } from '../actions';
 import { isFullView } from '../surface';
 import { usePopup, type PopupContext } from '../context';
@@ -29,6 +30,7 @@ import {
   withReprompt,
   type RepromptAnswer,
 } from '../lib';
+import { CollectionsDialog } from './CollectionPicker';
 import { ItemIcon } from './Dialogs';
 import { IconButton } from './IconButton';
 
@@ -161,7 +163,7 @@ export function ItemView({ id, onBack, onEdit, onOpen, embedded = false }: Props
       {!item && !error && <p class="muted" aria-busy="true" />}
       {item?.deletedDate && <TrashBanner item={item} ctx={ctx} onGone={onBack} />}
       {item && <Detail item={item} ctx={ctx} onOpen={onOpen} />}
-      {item && writable && <Organize item={item} ctx={ctx} onTrashed={onBack} />}
+      {item && writable && <Organize item={item} ctx={ctx} onGone={onBack} />}
     </main>
   );
 }
@@ -180,22 +182,36 @@ async function organize(
   }
 }
 
-/** Folder and trash, under the item's fields. */
+/** Favorite, folder, collections, and trash, under the item's fields. */
 function Organize({
   item,
   ctx,
-  onTrashed,
+  onGone,
 }: {
   item: CipherDetail;
   ctx: PopupContext;
-  onTrashed: () => void;
+  onGone: () => void;
 }) {
   const [folders, setFolders] = useState<FolderSummary[]>([]);
   useEffect(() => {
     sendMessage('vault:folders').then(setFolders, () => undefined);
   }, [ctx.status.version]);
 
-  return (
+  // The item's organization, when it has collections this user can change.
+  const [target, setTarget] = useState<SaveTarget | null>(null);
+  const [picking, setPicking] = useState(false);
+  const { organizationId } = item;
+  useEffect(() => {
+    if (!organizationId) return;
+    sendMessage('vault:save-targets').then(
+      ({ targets }) => {
+        setTarget(targets.find((t) => t.id === organizationId) ?? null);
+      },
+      () => undefined,
+    );
+  }, [organizationId, ctx.status.version]);
+
+  const footer = (
     <footer class="row bottombar organize">
       <IconButton
         icon={Star}
@@ -225,6 +241,16 @@ function Organize({
           ))}
         </select>
       </label>
+      {target && (
+        <IconButton
+          icon={Library}
+          label="Change collections"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setPicking(true);
+          }}
+        />
+      )}
       <IconButton
         icon={Trash2}
         label="Move to trash"
@@ -239,7 +265,7 @@ function Organize({
               try {
                 await sendMessage('vault:trash-item', { id: item.id });
                 ctx.toast('Moved to trash');
-                onTrashed();
+                onGone();
               } catch (error) {
                 ctx.toast(errorMessage(error, 'Could not delete'));
               }
@@ -247,6 +273,25 @@ function Organize({
         }}
       />
     </footer>
+  );
+  return (
+    <>
+      {footer}
+      {target && picking && (
+        <CollectionsDialog
+          item={item}
+          target={target}
+          onClose={() => {
+            setPicking(false);
+          }}
+          onSaved={(visible) => {
+            setPicking(false);
+            ctx.toast(visible ? 'Collections changed' : 'Moved to collections you can’t see');
+            if (!visible) onGone();
+          }}
+        />
+      )}
+    </>
   );
 }
 

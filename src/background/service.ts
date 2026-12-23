@@ -1751,7 +1751,7 @@ export class VaultService {
       if (enabled && !enabled.has(orgScope(org.id))) continue;
       const collections = this.vault.collections
         .filter((c) => c.organizationId === org.id)
-        .map((c) => ({ id: c.id, name: c.name, readOnly: c.readOnly }));
+        .map(({ id, name, readOnly, noRemove }) => ({ id, name, readOnly, noRemove }));
       if (collections.some((c) => !c.readOnly)) {
         targets.push({ id: org.id, name: org.name, collections });
       }
@@ -1762,7 +1762,7 @@ export class VaultService {
   /**
    * Check where an item is being saved. Items can be created in an organization or moved into
    * one, never out of one, and only into collections the user can add items to. Collections the
-   * user can't change but the item is already in may stay.
+   * user can't change but the item is already in stay.
    */
   private checkOwner(base: CipherResponse | null, owner: ItemOwner | undefined): ItemOwner {
     const current: ItemOwner = {
@@ -1801,6 +1801,13 @@ export class VaultService {
       }
       if (collection.readOnly) {
         throw new Error(`You can’t add items to ${collection.name}`);
+      }
+    }
+    for (const id of current.collectionIds) {
+      if (collectionIds.includes(id)) continue;
+      const collection = this.vault.collections.find((c) => c.id === id);
+      if (collection && (collection.readOnly || collection.noRemove)) {
+        throw new Error(`You can’t remove items from ${collection.name}`);
       }
     }
     return { organizationId: org, collectionIds };
@@ -2011,6 +2018,65 @@ export class VaultService {
     });
     // Some servers answer the partial update with a thin copy; keep what it leaves out.
     await this.applyCipher(account, { ...raw, ...saved, folderId, favorite: saved.favorite });
+  }
+
+  /**
+   * Change which collections an organization item is in, without re-encrypting it. Returns
+   * whether the user can still see the item: it may be left only in collections they can't.
+   */
+  async setCollections(id: string, collectionIds: string[]): Promise<{ visible: boolean }> {
+    const { api, account } = await this.writer();
+    const raw = this.vault.raw(id);
+    if (!raw) throw new Error('That item is no longer in your vault');
+    if (!raw.organizationId) throw new Error('Only organization items have collections');
+    if (raw.edit === false) throw new Error('You can’t edit this item');
+    if (collectionIds.length === 0) {
+      throw new Error('An organization item has to stay in at least one collection');
+    }
+    const next = this.checkOwner(raw, { organizationId: raw.organizationId, collectionIds });
+    const before = new Set(raw.collectionIds ?? []);
+    if (before.size === next.collectionIds.length && next.collectionIds.every((c) => before.has(c)))
+      return { visible: true };
+
+    let answer: Awaited<ReturnType<ApiClient['updateCipherCollections']>>;
+    try {
+      answer = await api.updateCipherCollections(id, next.collectionIds);
+    } catch (error) {
+      if (error instanceof ApiError && isPermissionError(error)) {
+        throw new Error(
+          'Your organization doesn’t let you make this change. Sync to see your current access.',
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    if (answer.cipher?.collectionIds?.length === 0) {
+      // Vaultwarden's answer for an item the user can no longer see, but it could also be a
+      // server that doesn't fill the list in. A sync tells which.
+      await this.runSync(true);
+      return { visible: this.vault.summary(id) !== null };
+    }
+    // An answer without collections means the ones we asked for.
+    const saved = answer.cipher?.collectionIds ?? next.collectionIds;
+    const visible =
+      !answer.unavailable && saved.some((c) => this.vault.collections.some((v) => v.id === c));
+    if (!visible) {
+      await this.applyChange(account, (sync) => ({
+        ...sync,
+        ciphers: sync.ciphers.filter((c) => c.id !== id),
+      }));
+      return { visible };
+    }
+    // The folder and favorite are the user's own and can't change here, so an answer that
+    // leaves them empty doesn't clear them.
+    await this.applyCipher(account, {
+      ...raw,
+      ...answer.cipher,
+      folderId: raw.folderId,
+      favorite: raw.favorite,
+      collectionIds: saved,
+    });
+    return { visible };
   }
 
   /**
@@ -2230,6 +2296,18 @@ export class VaultService {
     const cached = await this.deps.cache.read(account.userId);
     if (cached) await this.showVault(cached);
   }
+}
+
+/**
+ * The server refused a change to an item for lack of access. Bitwarden answers 403, or 404 for an
+ * item the user can't edit; Vaultwarden answers 400 with a message.
+ */
+function isPermissionError(error: ApiError): boolean {
+  if (error.status === 403 || error.status === 404) return true;
+  return (
+    error.status === 400 &&
+    /no rights|permission|cannot be changed|not write accessible/i.test(error.message)
+  );
 }
 
 /** Folder names are short labels; Bitwarden nests folders with "/" in the name. */
