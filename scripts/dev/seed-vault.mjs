@@ -279,8 +279,9 @@ if (twoFactor) {
   const { generateTotp } = await import('../../src/vault/totp.ts');
   await writeFile(seedFile, secret, { mode: 0o600, flag: 'wx' });
   const code = (await generateTotp(secret, Date.now())).code;
+  // Bitwarden only routes this as PUT; Vaultwarden accepts both.
   await call('/api/two-factor/authenticator', {
-    method: 'POST',
+    method: 'PUT',
     headers: json,
     body: JSON.stringify({
       key: secret,
