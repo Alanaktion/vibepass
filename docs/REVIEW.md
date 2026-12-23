@@ -57,6 +57,9 @@ consent exists) for this declaration.
 
 ## Threat model
 
+The full threat model — assets, boundaries, threat agents, and out-of-scope items — lives in
+[docs/THREAT_MODEL.md](THREAT_MODEL.md). The table below is the short version for reviewers.
+
 | Boundary                  | What to verify                                                                                                                                                                                                                                           |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web page to worker        | Treat the page and its scripts as untrusted. The router restricts extension-only messages. Inline choices require trusted input, and the worker uses the browser-supplied sender tab, frame, and URL.                                                    |

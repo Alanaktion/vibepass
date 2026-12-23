@@ -377,7 +377,8 @@ with [AGENTS.md](AGENTS.md).
 
 ## Privacy, compatibility, and feedback
 
-See the [privacy policy](docs/PRIVACY.md), [verified server coverage and review materials](docs/REVIEW.md),
+See the [privacy policy](docs/PRIVACY.md), [threat model](docs/THREAT_MODEL.md),
+[verified server coverage and review materials](docs/REVIEW.md),
 and [private security reporting instructions](SECURITY.md). Use the repository’s compatibility
 issue template for form or server problems.
 
