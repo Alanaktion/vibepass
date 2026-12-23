@@ -66,8 +66,8 @@ autofill, and a calm item view. Nothing to migrate.
 - Apart from fill on page load, Vibepass only fills on your gesture, and only for items saved for that site: for a login in
   a frame, the frame's own site. It asks before filling anything else, or an https login into
   an http page. Cards and identities have no websites, so they fill into any page's form, but
-  Vibepass asks before filling a card into a page without a secure connection, and before
-  filling a card or address into a frame from another site that isn't a known payment
+  Vibepass asks before filling a card or address into a page without a secure connection, and
+  before filling a card or address into a frame from another site that isn't a known payment
   provider. Frames that are hidden, see-through, or covered are never filled.
 - Copied secrets are cleared from the clipboard after 30 seconds, and the vault locks after 15
   minutes idle or when your computer locks. Both are in Settings (gear icon), "Lock and

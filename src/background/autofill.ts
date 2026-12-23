@@ -6,8 +6,8 @@
  * from another site only when the login is saved for that frame's site.
  *
  * Cards and identities have no URLs, so they fill into any page's payment or address form, on
- * the same gestures. A card only goes to a page with a secure connection unless the user
- * confirms in the popup. The form may be spread over frames (a payment provider's card fields,
+ * the same gestures. Cards and addresses only go to a page with a secure connection unless the
+ * user confirms in the popup. The form may be spread over frames (a payment provider's card fields,
  * one field per frame on some checkouts): each visible https frame from the page's own site or
  * a known payment provider gets the values for its own fields only, and a frame from any other
  * site asks in the popup first.
@@ -230,7 +230,7 @@ export function createAutofill(deps: AutofillDeps) {
     if (request.confirmedOrigin !== undefined && request.confirmedOrigin !== page.url.origin) {
       throw new Error('The page changed. Start the fill again.');
     }
-    if (isCard && request.confirmedOrigin === undefined && !isSecurePage(page.url)) {
+    if (request.confirmedOrigin === undefined && !isSecurePage(page.url)) {
       throw new CodedError(`${page.url.origin} isn’t using a secure connection`, 'fill-mismatch', {
         origin: page.url.origin,
       });

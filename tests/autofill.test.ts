@@ -404,18 +404,21 @@ describe('autofill', () => {
       });
     });
 
-    it('asks before sending a card to a page without a secure connection', async () => {
+    it('asks before sending a card or an address to a page without a secure connection', async () => {
       const { autofill, sent, service } = await setup('http://shop.test/checkout');
       const { cardId, identityId } = await addCardAndIdentity(service);
       await expect(autofill.fill({ tabId: 7, id: cardId })).rejects.toMatchObject({
         code: 'fill-mismatch',
         details: { origin: 'http://shop.test' },
       });
+      await expect(autofill.fill({ tabId: 7, id: identityId })).rejects.toMatchObject({
+        code: 'fill-mismatch',
+        details: { origin: 'http://shop.test' },
+      });
       expect(sent.some((m) => m.type === 'content:fill-form')).toBe(false);
       await autofill.fill({ tabId: 7, id: cardId, confirmedOrigin: 'http://shop.test' });
       expect(sent.filter((m) => m.type === 'content:fill-form')).toHaveLength(1);
-      // An address isn't payment data: it fills without asking.
-      await autofill.fill({ tabId: 7, id: identityId });
+      await autofill.fill({ tabId: 7, id: identityId, confirmedOrigin: 'http://shop.test' });
       expect(sent.filter((m) => m.type === 'content:fill-form').at(-1)).toMatchObject({
         card: null,
         identity: { firstName: 'Alice', city: 'Springfield' },
