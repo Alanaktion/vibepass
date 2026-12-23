@@ -148,6 +148,18 @@ describe('popup', () => {
     expect(screen.getByText('https://vault.example.com')).toBeTruthy();
   });
 
+  it('warns about a server address that isn’t https, but not loopback', async () => {
+    backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
+    render(<App />);
+    const input = await screen.findByLabelText('Server URL');
+    fireEvent.input(input, { target: { value: 'http://vault.example.com' } });
+    expect(await screen.findByText(/plain http/)).toBeTruthy();
+    fireEvent.input(input, { target: { value: 'http://localhost:8080' } });
+    expect(screen.queryByText(/plain http/)).toBeNull();
+    fireEvent.input(input, { target: { value: 'https://vault.example.com' } });
+    expect(screen.queryByText(/plain http/)).toBeNull();
+  });
+
   it('stays on the server step when access is refused', async () => {
     backend({ ...base, state: 'logged-out', serverUrl: null, email: null, itemCount: 0 });
     vi.mocked(browser.permissions.request).mockResolvedValueOnce(false);

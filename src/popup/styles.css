@@ -7,6 +7,7 @@
   --accent: #3b5bdb;
   --accent-fg: #ffffff;
   --error: #c92a2a;
+  --warning: #b45309;
   font-family:
     system-ui,
     -apple-system,
@@ -24,6 +25,7 @@
     --accent: #748ffc;
     --accent-fg: #0b0b0f;
     --error: #ff8787;
+    --warning: #fbbf24;
   }
 }
 
@@ -181,6 +183,11 @@ button:disabled {
 
 .error {
   color: var(--error);
+  margin: 0;
+}
+
+.warning {
+  color: var(--warning);
   margin: 0;
 }
 

@@ -46,6 +46,23 @@ const PROVIDER_LABEL: Partial<Record<TwoFactorProvider, string>> = {
 /** How often the popup asks whether the other device approved a device login. */
 const DEVICE_POLL_MS = 3000;
 
+/**
+ * The warning for a server address that isn't https: the login and all vault traffic would be
+ * plain text on the network. Loopback is fine — it never leaves the machine.
+ */
+function plaintextWarning(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return null;
+  return 'This address uses plain http, so your login and vault traffic aren’t encrypted. Use https if your server supports it.';
+}
+
 function usableProviders(details: TwoFactorDetails): TwoFactorProvider[] {
   return PRIORITY.filter(
     (p) =>
@@ -309,6 +326,7 @@ export function SetupScreen({ onStatus }: Props) {
   if (!step) return <main class="screen" aria-busy="true" />;
 
   if (step.kind === 'server') {
+    const warning = plaintextWarning(serverUrl);
     return (
       <main class="screen">
         <h1>Vibepass</h1>
@@ -332,6 +350,11 @@ export function SetupScreen({ onStatus }: Props) {
               autoFocus
             />
           </label>
+          {warning && (
+            <p role="alert" class="warning">
+              {warning}
+            </p>
+          )}
           {error && (
             <p role="alert" class="error">
               {error}
