@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PENDING_LIMIT, PendingSshKeys } from '../src/background/ssh-keys';
 import { generateSshKey, importSshKey, SshImportError } from '../src/crypto';
 import { createSearchIndex } from '../src/search';
@@ -7,6 +7,7 @@ import { newDraft } from '../src/vault/draft';
 import { VaultState } from '../src/vault/state';
 import { CipherType, type ItemDraft, type SshKeyDraft } from '../src/vault/types';
 import { officialVaults } from './fixtures';
+import { COLLECTION_ID, ORG_ID, WRITABLE_COLLECTION_ID, orgVault } from './fixtures/org';
 import { LOCKED_KEY, OLD_FORMAT_KEY, PLAIN_KEY } from './fixtures/ssh';
 import { createTestService, fakeServer } from './helpers';
 
@@ -126,6 +127,56 @@ describe('saving SSH keys', () => {
     await expect(save(key)).rejects.toThrow();
     server.offline = false;
     expect(await save(key)).toBeTruthy();
+  });
+
+  it('spends the handle when the saved item moves out of the user’s view', async () => {
+    const server = fakeServer(fixture);
+    server.sync = (await orgVault({ writable: true })).sync;
+    for (const c of server.sync.collections ?? []) c.readOnly = false;
+    const { service } = createTestService(new VaultState(), createSearchIndex(), server);
+    await service.login(LOGIN);
+    const id = await service.saveItem({
+      id: null,
+      draft: {
+        ...newDraft(CipherType.SshKey),
+        name: 'Server',
+        sshKey: await service.generateSshKey('ed25519'),
+      },
+      owner: { organizationId: ORG_ID, collectionIds: [WRITABLE_COLLECTION_ID] },
+    });
+    const { draft, revisionDate } = await service.editable(id);
+    const key = await service.generateSshKey('ed25519');
+    server.routes.set(
+      `/api/ciphers/${id}/collections_v2`,
+      () => new Response(JSON.stringify({ unavailable: true }), { status: 200 }),
+    );
+    await service.saveItem({
+      id,
+      draft: { ...draft, sshKey: key },
+      revisionDate,
+      owner: { organizationId: ORG_ID, collectionIds: [COLLECTION_ID] },
+    });
+    await expect(
+      service.saveItem({
+        id: null,
+        draft: { ...newDraft(CipherType.SshKey), name: 'Copy', sshKey: key },
+      }),
+    ).rejects.toThrow(/Generate or import it again/);
+  });
+
+  it('reports a save the server accepted as saved, whatever happens locally after', async () => {
+    const server = fakeServer(fixture);
+    server.sync = structuredClone(fixture.sync);
+    const { service, deps } = createTestService(new VaultState(), createSearchIndex(), server);
+    await service.login(LOGIN);
+    const sshKey = await service.generateSshKey('ed25519');
+    vi.spyOn(deps.cache, 'write').mockRejectedValueOnce(new Error('disk full'));
+    const id = await service.saveItem({
+      id: null,
+      draft: { ...newDraft(CipherType.SshKey), name: 'Server', sshKey },
+    });
+    await service.sync();
+    expect((await service.editable(id)).draft.sshKey).toEqual({ ...sshKey, pending: null });
   });
 
   it('needs a key for a new item, and forgets unsaved keys on lock', async () => {

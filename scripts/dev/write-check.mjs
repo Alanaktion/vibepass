@@ -468,6 +468,53 @@ try {
       server.views.get(wiki.id)?.login?.password === 'team-secret-1',
   );
 
+  // The same item's collections, from the item view (issue #5): add one, then leave the other.
+  const wikiRaw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+  const orgKey = pc.decapsulate_key_unsigned(
+    server.sync.profile.organizations[0].key,
+    pc.unwrap_decapsulation_key(server.sync.profile.privateKey, official.userKey),
+  );
+  const extraName = `Extra ${stamp}`;
+  const extra = await call(`/api/organizations/${wikiRaw.organizationId}/collections`, {
+    method: 'POST',
+    headers: { ...official.auth, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: pc.symmetric_encrypt_string(extraName, orgKey),
+      groups: [],
+      users: [],
+    }),
+  });
+  await send('vault:sync', undefined);
+  await popup.reload();
+  await popup.getByLabel('Search vault', { exact: true }).fill('Team Wiki (edited)');
+  await popup.getByText('Team Wiki (edited)', { exact: true }).first().click();
+  await popup.getByRole('button', { name: 'Change collections' }).click();
+  await popup.getByLabel(extraName, { exact: true }).check();
+  if (shots) await popup.screenshot({ path: join(shots, 'collections.png') });
+  await popup.getByRole('button', { name: 'Save', exact: true }).click();
+  await popup.getByText('Collections changed').waitFor();
+  server = await officialRead();
+  const inBoth = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+  check(
+    'item added to a second collection',
+    [...inBoth.collectionIds].sort().join() ===
+      [...wikiRaw.collectionIds, extra.id].sort().join() && inBoth.name === wikiRaw.name,
+  );
+  await popup.getByRole('button', { name: 'Change collections' }).click();
+  await popup.getByLabel('Engineering', { exact: true }).uncheck();
+  await popup.getByRole('button', { name: 'Save', exact: true }).click();
+  await popup.getByText(`Acme · ${extraName}`, { exact: true }).waitFor();
+  server = await officialRead();
+  const inExtra = server.sync.ciphers.find((/** @type {any} */ c) => c.id === wiki.id);
+  check(
+    'item removed from its first collection, and still opens',
+    inExtra.collectionIds.join() === extra.id &&
+      server.views.get(wiki.id)?.login?.password === 'team-secret-1',
+  );
+  const none = await send('vault:set-collections', { id: wiki.id, collectionIds: [] });
+  check('the last collection can’t be removed', /at least one collection/.test(none.error));
+  await popup.getByRole('button', { name: 'Back' }).click();
+
   // Another client changes the item; saving the stale copy is a conflict, then overwrite works.
   const stale = (await send('vault:edit', { id: created.id })).data;
   const raw = server.sync.ciphers.find((/** @type {any} */ c) => c.id === created.id);

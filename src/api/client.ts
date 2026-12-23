@@ -313,7 +313,6 @@ export class ApiClient {
     return this.write<CipherResponse>('PUT', `/ciphers/${encodeURIComponent(id)}`, body);
   }
 
-  /** Change only the folder and favorite flag, without re-encrypting the item. */
   /** Create an item in an organization, in the given collections. */
   async createOrgCipher(
     cipher: Record<string, unknown>,
@@ -360,6 +359,7 @@ export class ApiClient {
     return { cipher, unavailable: false };
   }
 
+  /** Change only the folder and favorite flag, without re-encrypting the item. */
   async updateCipherPartial(
     id: string,
     body: { folderId: string | null; favorite: boolean },

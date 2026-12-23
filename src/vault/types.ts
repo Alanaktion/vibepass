@@ -99,6 +99,8 @@ export interface CollectionSummary {
   name: string;
   /** The user can see this collection's items but not add or change them. */
   readOnly: boolean;
+  /** Passwords are hidden from the user here: they may add items, but not take them out. */
+  noRemove: boolean;
 }
 
 export interface OrganizationSummary {
@@ -141,7 +143,10 @@ export interface CipherDetail {
   favorite: boolean;
   folder: string | null;
   organization: string | null;
+  organizationId: string | null;
+  /** The collections' names, for the ones the user can see. */
   collections: string[];
+  collectionIds: string[];
   uris: LoginUri[];
   sections: DetailSection[];
   notes: string | null;
@@ -274,6 +279,8 @@ export interface ItemOwner {
   collectionIds: string[];
 }
 
+export type SaveCollection = Pick<CollectionSummary, 'id' | 'name' | 'readOnly' | 'noRemove'>;
+
 /**
  * An organization the user can save items to (they can add items to at least one of its
  * collections), with every collection of it they can see.
@@ -281,7 +288,7 @@ export interface ItemOwner {
 export interface SaveTarget {
   id: string;
   name: string;
-  collections: { id: string; name: string; readOnly: boolean }[];
+  collections: SaveCollection[];
 }
 
 /** One vault scope in Settings (issue #13): My vault, or an organization. */
