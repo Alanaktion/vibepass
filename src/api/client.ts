@@ -84,12 +84,14 @@ export class ConflictError extends ApiError {
 /**
  * Sent as `Bitwarden-Client-Version` on every request: the Bitwarden release whose vault format
  * Vibepass keeps up with, not Vibepass's own version. Servers decide by it what a client can
- * handle, and both leave SSH keys out of a sync below 2024.12.0, so a lower number makes them
- * vanish from the vault. Don't raise it without supporting what comes with it: Bitwarden adds
- * bank accounts, passports, and driver's licenses at 2026.2.0, and Vaultwarden 1.38+ lets
- * V2-encryption accounts log in at 2026.10.1. Vaultwarden 1.38+ refuses logins without it.
+ * handle: both leave SSH keys out of a sync below 2024.12.0, so a lower number makes them vanish
+ * from the vault, and both refuse logins without it (Vaultwarden since 1.38).
+ *
+ * Keep it below 2025.11.0 until Vibepass supports V2-encryption accounts: Bitwarden servers let
+ * those log in from there (2026.10.1 on newer ones), and add bank accounts, passports, and
+ * driver's licenses at 2026.2.0.
  */
-export const CLIENT_VERSION = '2024.12.0';
+export const CLIENT_VERSION = '2025.8.0';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 

@@ -66,8 +66,9 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
   editor never gets a private key: a new one waits in worker memory (`src/background/ssh-keys.ts`)
   under a random handle that the save names, and an edit without a handle sends the stored key
   back byte for byte. Nothing the popup says about a key is trusted when saving.
-- Vibepass reports Bitwarden client version 2024.12.0. Both servers leave SSH keys out of a sync
-  for older clients, so reporting Vibepass's own version hid them.
+- Vibepass reports Bitwarden client version 2025.8.0. Both servers leave SSH keys out of a sync
+  for clients before 2024.12.0, so reporting Vibepass's own version hid them. It stays below
+  2025.11.0, where Bitwarden servers start to let V2-encryption accounts log in.
 - New items always get a per-item key. Servers too old to know per-item keys (before 2024)
   are not supported for writes.
 - Self-hosted Bitwarden still needs a live run (its image couldn't be pulled in the build

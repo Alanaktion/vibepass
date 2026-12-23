@@ -141,11 +141,18 @@ describe('saving SSH keys', () => {
     expect(server.writes).toEqual([]);
   });
 
-  it('won’t replace a key the organization hides from the user', async () => {
+  it('won’t show or replace a key the organization hides from the user', async () => {
     const { service, server, save } = await setup();
     const id = await save(await service.generateSshKey('ed25519'));
     server.sync.ciphers.find((c) => c.id === id)!.viewPassword = false;
     await service.sync();
+    await expect(service.reveal(id, 'ssh.privateKey')).rejects.toThrow(/organization hides/);
+    const fields = (await service.item(id)).sections.flatMap((s) => s.fields);
+    expect(fields.find((f) => f.id === 'ssh.privateKey')).toMatchObject({
+      value: null,
+      canReveal: false,
+    });
+    expect(fields.find((f) => f.id === 'ssh.publicKey')?.value).toMatch(/^ssh-ed25519 /);
     const { draft, revisionDate } = await service.editable(id);
     draft.sshKey = await service.generateSshKey('ed25519');
     await expect(service.saveItem({ id, draft, revisionDate })).rejects.toThrow(/organization/);

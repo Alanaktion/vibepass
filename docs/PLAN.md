@@ -230,7 +230,7 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   (OpenSSH and PKCS#8, with or without a passphrase) in the editor; the private key stays in
 >   the worker until revealed or copied. Round trips with `CiphersClient` in both directions, and
 >   `write-check.mjs` creates, replaces, and syncs one on Vaultwarden 1.37.5. The reported client
->   version is now 2024.12.0, because servers hide SSH keys from older clients. Older PEM
+>   version is now 2025.8.0, because servers hide SSH keys from older clients. Older PEM
 >   ("BEGIN RSA PRIVATE KEY") files need converting first: the SDK can't read them.
 > - **Cards and identities (2026-11-26):** created and edited in the popup (the + menu offers
 >   login, note, card, identity). Round trips with Bitwarden's `CiphersClient` in

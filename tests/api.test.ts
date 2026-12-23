@@ -74,8 +74,8 @@ describe('ApiClient', () => {
     expect((requests[0]!.init!.headers as Record<string, string>)['Bitwarden-Client-Version']).toBe(
       CLIENT_VERSION,
     );
-    // Servers leave SSH keys out of the sync for anything older.
-    expect(CLIENT_VERSION).toBe('2024.12.0');
+    // SSH keys need 2024.12.0; V2-encryption accounts, which Vibepass can't read, 2025.11.0.
+    expect(CLIENT_VERSION).toBe('2025.8.0');
     expect(requests[0]!.init!.redirect).toBe('error');
     expect(Object.fromEntries(form)).toEqual({
       grant_type: 'password',

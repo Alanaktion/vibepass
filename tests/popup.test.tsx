@@ -1024,7 +1024,7 @@ describe('popup', () => {
 
       it('replaces a saved key only after asking for it', async () => {
         const saved = { publicKey: 'ssh-rsa OLD', keyFingerprint: 'SHA256:old', pending: null };
-        writeBackend({
+        const calls = writeBackend({
           'ssh:generate': () => ({ ok: true, data: NEW_KEY }),
           'vault:edit': () => ({
             ok: true,
@@ -1043,6 +1043,16 @@ describe('popup', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
         expect(await screen.findByText('SHA256:new')).toBeTruthy();
         expect(screen.getByText(/old key can’t be brought back/)).toBeTruthy();
+        // And back again, without losing the rest of the edit.
+        fireEvent.click(screen.getByRole('button', { name: 'Keep the current key' }));
+        expect(await screen.findByText('SHA256:old')).toBeTruthy();
+        expect(screen.queryByText(/old key can’t be brought back/)).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => {
+          expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+            draft: { sshKey: saved },
+          });
+        });
       });
     });
 

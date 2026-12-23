@@ -53,7 +53,7 @@ const enc = new TextEncoder();
 /** @param {string} path @param {RequestInit} [init] */
 async function call(path, init = {}) {
   const headers = new Headers(init.headers);
-  headers.set('Bitwarden-Client-Version', '2024.12.0');
+  headers.set('Bitwarden-Client-Version', '2025.8.0');
   const res = await fetch(`${base}${path}`, { ...init, headers });
   const text = await res.text();
   if (!res.ok) throw new Error(`${path}: ${String(res.status)}`);

@@ -2,7 +2,7 @@
  * Editor section for an SSH key: make a new key pair or import one. The private key is never
  * shown here; a new one waits in the worker until the item is saved (src/background/ssh-keys.ts).
  */
-import { Copy, Import, RefreshCw } from 'lucide-preact';
+import { Copy, Import, RefreshCw, Undo2 } from 'lucide-preact';
 import { useLayoutEffect, useState } from 'preact/hooks';
 import { isCodedError } from '../../shared/errors';
 import { sendMessage } from '../../shared/messaging';
@@ -43,6 +43,8 @@ export function SshKeyFields({ sshKey, existing, restricted, onChange, onUnfinis
   const [error, setError] = useState<string | null>(null);
   // A saved item's key is replaced only after asking for it, not by a stray click.
   const [replacing, setReplacing] = useState(!existing);
+  /** The key the item was opened with, to go back to. */
+  const [original] = useState(sshKey);
 
   const unfinished = busy !== null || Boolean(pasted?.trim());
   // A layout effect, so Ctrl+S right after a key arrives sees that it is done.
@@ -117,6 +119,20 @@ export function SshKeyFields({ sshKey, existing, restricted, onChange, onUnfinis
         <p class="muted small">
           Saving replaces the key this item has now. The old key can’t be brought back.
         </p>
+      )}
+      {existing && replacing && !restricted && pasted === null && (
+        <button
+          type="button"
+          class="ghost add"
+          disabled={busy !== null}
+          onClick={() => {
+            if (sshKey.pending) onChange(original);
+            setError(null);
+            setReplacing(false);
+          }}
+        >
+          <Undo2 size={14} aria-hidden="true" /> Keep the current key
+        </button>
       )}
       {!replacing && !restricted && (
         <button

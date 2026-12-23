@@ -1898,16 +1898,24 @@ export class VaultService {
         const answer = await api.updateCipherCollections(request.id, collectionIds);
         if (answer.unavailable) {
           // The user moved it somewhere they can't see; the next sync drops it from the view.
+          if (pending) this.sshKeys.delete(pending);
           await this.runSync(true);
           return request.id;
         }
         saved = { ...saved, ...(answer.cipher ?? {}) };
       }
     }
+    // The server has the key now. Until here a failed step can be tried again with the handle.
     if (pending) this.sshKeys.delete(pending);
     // Some servers leave collections (and a moved item's folder) out of the answer.
     if (owner.organizationId && !saved.collectionIds?.length) saved = { ...saved, collectionIds };
-    await this.applyCipher(account, saved);
+    try {
+      await this.applyCipher(account, saved);
+    } catch {
+      // The save itself worked. Reporting a failure would invite a retry, and a second copy of a
+      // new item; the next sync brings the view up to date.
+      log.warn('Saved an item but could not update the local copy');
+    }
     return saved.id;
   }
 
