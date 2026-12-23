@@ -581,6 +581,21 @@ describe.each(Object.entries(officialVaults))('round trips (%s)', (_name, fixtur
     expect(assertion.userHandle).toBe(passkey.userHandle);
   });
 
+  it('edits an item from Bitwarden, which sends a copy of the fields as `data`', async () => {
+    const base = structuredClone(fixture.sync.ciphers.find((c) => c.type === CipherType.Login)!);
+    const raw = base as unknown as Record<string, unknown>;
+    raw.data = JSON.stringify({ Name: base.name, Username: base.login?.username });
+    const previous = await decryptCipher(base, userKey);
+    expect(previous.canEdit).toBe(true);
+    const request = await encryptDraft(toDraft(previous), base, previous, context());
+    // Bitwarden prefers `data` over the edited fields, and adds `uri` to the websites.
+    expect(request).not.toHaveProperty('data');
+    expect(request.login).toMatchObject({ uri: null });
+
+    raw.data = JSON.stringify({ format_version: 1 });
+    expect((await decryptCipher(base, userKey)).canEdit).toBe(false);
+  });
+
   it('refuses to re-encrypt an item in a format it does not understand', async () => {
     const base = structuredClone(fixture.sync.ciphers[0]!) as unknown as Record<string, unknown>;
     base.data = 'sealed-blob';

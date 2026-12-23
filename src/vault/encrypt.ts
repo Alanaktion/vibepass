@@ -84,8 +84,25 @@ export class MissingSshKeyError extends Error {
 
 /** True when Vibepass can safely re-encrypt this cipher (field-level format, not a sealed blob). */
 export function canEncrypt(cipher: CipherResponse): boolean {
-  const raw = cipher as unknown as Record<string, unknown>;
-  return typeof cipher.name === 'string' && cipher.name !== '' && raw.data == null;
+  const { data } = cipher as unknown as Record<string, unknown>;
+  return typeof cipher.name === 'string' && cipher.name !== '' && !isSealed(data);
+}
+
+/**
+ * Whether a cipher's `data` is a sealed blob. Bitwarden fills `data` in on every item: usually
+ * with a JSON copy of the fields beside it, and with `format_version` in it when it is sealed
+ * (the server's own test). Vaultwarden leaves it out. Anything else counts as sealed.
+ */
+function isSealed(data: unknown): boolean {
+  if (data == null) return false;
+  if (typeof data !== 'string') return true;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return true;
+    return 'format_version' in parsed;
+  } catch {
+    return true;
+  }
 }
 
 async function sha256Base64(text: string): Promise<string> {
@@ -110,6 +127,8 @@ export async function encryptDraft(
     ? (structuredClone(base) as unknown as CipherRequest)
     : { organizationId: context.organizationId ?? null };
   for (const key of SERVER_ONLY) Reflect.deleteProperty(request, key);
+  // Bitwarden's copy of the old fields. Sent back, it would win over the ones being saved.
+  Reflect.deleteProperty(request, 'data');
 
   // Existing items keep their key (attachments are wrapped with it); new items get their own,
   // as the official clients do.
@@ -157,8 +176,8 @@ export async function encryptDraft(
         password: await enc(login.password),
         totp: await enc(login.totp.trim()),
         uris,
-        // Older clients read the first website from here.
-        uri: uris[0]?.uri ?? null,
+        // Servers fill this in from `uris`. Bitwarden would add a value here as one more website.
+        uri: null,
         passwordRevisionDate: changed ? now : (old.passwordRevisionDate ?? null),
       };
       if (passkey) {

@@ -26,7 +26,9 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
    - A changed password goes to the password history (newest first, 5 kept, as the official
      clients do), with `passwordRevisionDate`.
    - Attachments are sent back as the `attachments` and `attachments2` maps servers expect.
-   - Items in the sealed blob format (`data` set, no field-level `name`) are refused, not guessed.
+   - Items in the sealed blob format (`data` holds `format_version`, no field-level `name`) are
+     refused, not guessed. Bitwarden also fills `data` with a copy of the fields on ordinary
+     items; that copy is left out of saves, because the server would prefer it to the edit.
 2. **Not the SDK's `CiphersClient.encrypt`.** It would need the SDK's stateful client holding our
    keys (ADR 0001 keeps those layers out), and it serializes only the fields the pinned SDK
    knows, so a newer server field would be dropped on save.
