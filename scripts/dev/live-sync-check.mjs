@@ -47,7 +47,7 @@ const enc = new TextEncoder();
 async function call(path, init = {}) {
   // Vaultwarden 1.38+ refuses logins without a client-version header.
   const headers = new Headers(init.headers);
-  headers.set('Bitwarden-Client-Version', '0.1.0');
+  headers.set('Bitwarden-Client-Version', '2025.8.0');
   const res = await fetch(`${base}${path}`, { ...init, headers });
   const text = await res.text();
   if (!res.ok) throw new Error(`${path}: ${String(res.status)}`);

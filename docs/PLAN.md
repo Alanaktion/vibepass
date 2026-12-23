@@ -216,8 +216,7 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   restore, a sign-up page with the generated password and the save banner, and the update
 >   banner. The Phase 1 live check (19 of 19) and inline menu check (15 of 15) still pass.
 > - Not yet: self-hosted Bitwarden live (its image can't be pulled in the build environment),
->   Firefox live testing, editing SSH key fields (kept as they are on save), and running the
->   live checks in CI.
+>   Firefox live testing, and running the live checks in CI.
 > - **Organization writes (2026-12-01):** new items can be saved to an organization's
 >   collections (`POST /ciphers/create`), personal items moved in (`PUT /ciphers/{id}/share`),
 >   and an organization item's collections changed (`collections_v2`, falling back to the
@@ -227,6 +226,17 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   `CiphersClient` and the organization key in `tests/encrypt.test.ts`;
 >   `org-write-check.mjs` passed 8 of 8 on Vaultwarden 1.37.5, including moving the seeded
 >   keyless login with its attachment.
+> - **Self-hosted Bitwarden (2026-12-23):** `write-check.mjs` run against Bitwarden Lite 2026.11.3
+>   on SQLite, without attachments and organizations (they need a license). It found and fixed
+>   items being read-only there, repeated websites, and an unrecognized conflict message. Moving
+>   or favoriting an item from its view fails there with a server error of Bitwarden's own
+>   (`UpdatePartialAsync` without SQL Server).
+> - **SSH keys (2026-12-23, issue #3):** generated (Ed25519, RSA 3072 and 4096) or imported
+>   (OpenSSH and PKCS#8, with or without a passphrase) in the editor; the private key stays in
+>   the worker until revealed or copied. Round trips with `CiphersClient` in both directions, and
+>   `write-check.mjs` creates, replaces, and syncs one on Vaultwarden 1.37.5. The reported client
+>   version is now 2025.8.0, because servers hide SSH keys from older clients. Older PEM
+>   ("BEGIN RSA PRIVATE KEY") files need converting first: the SDK can't read them.
 > - **Collections from the item view (2026-12-23, issue #5):** a dialog under the item's fields
 >   changes its collections with `collections_v2` alone, with no re-encryption. Permissions
 >   follow Bitwarden's: "Edit items" and "Manage collection" can add and remove, "Edit items,

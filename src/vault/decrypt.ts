@@ -484,7 +484,7 @@ export function toDetail(
       section(null, [
         field('ssh.publicKey', 'Public key', ssh.publicKey, 'multiline'),
         field('ssh.keyFingerprint', 'Fingerprint', ssh.keyFingerprint),
-        field('ssh.privateKey', 'Private key', ssh.privateKey, 'concealed'),
+        field('ssh.privateKey', 'Private key', ssh.privateKey, 'concealed', item.viewPassword),
       ]),
     );
   }
@@ -589,7 +589,7 @@ export function secretValue(
       return { value: item.identity?.[key] ?? null, allowed: true };
     }
     case 'ssh.privateKey':
-      return { value: item.sshKey?.privateKey ?? null, allowed: true };
+      return { value: item.sshKey?.privateKey ?? null, allowed: !hidden };
   }
   const custom = /^field\.(\d+)$/.exec(fieldId);
   if (custom) {

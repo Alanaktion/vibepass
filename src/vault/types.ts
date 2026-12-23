@@ -223,9 +223,22 @@ export type IdentityFieldName =
 /** An identity in the editor: every field, empty when unset. */
 export type IdentityDraft = Record<IdentityFieldName, string>;
 
+/** The kinds of SSH key Vibepass can generate. Importing takes others too. */
+export type SshKeyAlgorithm = 'ed25519' | 'rsa3072' | 'rsa4096';
+
+/**
+ * An SSH key in the editor. It never holds the private key: a new one waits in the worker, and
+ * `pending` names it for the save. Null means the item keeps the key it has.
+ */
+export interface SshKeyDraft {
+  publicKey: string;
+  keyFingerprint: string;
+  pending: string | null;
+}
+
 /**
  * The editable, decrypted form of an item. Only what the editor changes is here; everything
- * else on the server copy (passkeys, attachments, SSH keys, fields from newer clients) is
+ * else on the server copy (passkeys, attachments, fields from newer clients) is
  * carried over untouched when the item is saved.
  */
 export interface ItemDraft {
@@ -244,6 +257,7 @@ export interface ItemDraft {
   } | null;
   card: CardDraft | null;
   identity: IdentityDraft | null;
+  sshKey: SshKeyDraft | null;
   fields: DraftField[];
 }
 

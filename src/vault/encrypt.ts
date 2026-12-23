@@ -2,8 +2,7 @@
  * The encrypt path: turn an edited item back into the server's cipher format.
  *
  * Saving starts from the server's own copy of the cipher, so every field Vibepass does not edit
- * (passkeys, attachments, SSH keys, and fields added by newer clients) is sent
- * back exactly as it came. Only the fields in an ItemDraft are re-encrypted. Round trips with
+ * (passkeys, attachments, and fields added by newer clients) is sent back exactly as it came. Only the fields in an ItemDraft are re-encrypted. Round trips with
  * the official clients' code are checked in tests/encrypt.test.ts.
  */
 import type { CipherResponse } from '../api/types';
@@ -15,11 +14,12 @@ import {
   unwrapKey,
   wrapKey,
   type EncString,
+  type SshKeyPair,
   type SymmetricKey,
 } from '../crypto';
 import type { DecryptedCipher } from './decrypt';
 import type { StoredPasskey } from './passkey';
-import { IDENTITY_FIELDS, emptyCard } from './draft';
+import { IDENTITY_FIELDS, emptyCard, emptySshKey } from './draft';
 import { CipherType, FieldType, type IdentityDraft, type ItemDraft } from './types';
 
 /** The body of POST /api/ciphers and PUT /api/ciphers/{id}. Loosely typed on purpose. */
@@ -67,10 +67,42 @@ export interface EncryptContext {
 export type PasskeyChange =
   { add: StoredPasskey } | { counter: { credentialId: string; value: number } };
 
+/** What a save adds that the draft can't carry, because it must not leave the worker. */
+export interface EncryptExtras {
+  passkey?: PasskeyChange | undefined;
+  /** A new key pair for an SSH key item. Left out, the item keeps its key untouched. */
+  sshKey?: SshKeyPair | undefined;
+}
+
+/** A new SSH key item needs a key: the servers and other clients can't read one without. */
+export class MissingSshKeyError extends Error {
+  constructor() {
+    super('Generate or import a key first');
+    this.name = 'MissingSshKeyError';
+  }
+}
+
 /** True when Vibepass can safely re-encrypt this cipher (field-level format, not a sealed blob). */
 export function canEncrypt(cipher: CipherResponse): boolean {
-  const raw = cipher as unknown as Record<string, unknown>;
-  return typeof cipher.name === 'string' && cipher.name !== '' && raw.data == null;
+  const { data } = cipher as unknown as Record<string, unknown>;
+  return typeof cipher.name === 'string' && cipher.name !== '' && !isSealed(data);
+}
+
+/**
+ * Whether a cipher's `data` is a sealed blob. Bitwarden fills `data` in on every item: usually
+ * with a JSON copy of the fields beside it, and with `format_version` in it when it is sealed
+ * (the server's own test). Vaultwarden leaves it out. Anything else counts as sealed.
+ */
+function isSealed(data: unknown): boolean {
+  if (data == null) return false;
+  if (typeof data !== 'string') return true;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return true;
+    return 'format_version' in parsed;
+  } catch {
+    return true;
+  }
 }
 
 async function sha256Base64(text: string): Promise<string> {
@@ -87,13 +119,16 @@ export async function encryptDraft(
   base: CipherResponse | null,
   previous: DecryptedCipher | null,
   context: EncryptContext,
-  passkey?: PasskeyChange,
+  { passkey, sshKey }: EncryptExtras = {},
 ): Promise<CipherRequest> {
+  if (!base && draft.type === CipherType.SshKey && !sshKey) throw new MissingSshKeyError();
   if (base && !canEncrypt(base)) throw new UnsupportedCipherError();
   const request: CipherRequest = base
     ? (structuredClone(base) as unknown as CipherRequest)
     : { organizationId: context.organizationId ?? null };
   for (const key of SERVER_ONLY) Reflect.deleteProperty(request, key);
+  // Bitwarden's copy of the old fields. Sent back, it would win over the ones being saved.
+  Reflect.deleteProperty(request, 'data');
 
   // Existing items keep their key (attachments are wrapped with it); new items get their own,
   // as the official clients do.
@@ -141,8 +176,8 @@ export async function encryptDraft(
         password: await enc(login.password),
         totp: await enc(login.totp.trim()),
         uris,
-        // Older clients read the first website from here.
-        uri: uris[0]?.uri ?? null,
+        // Servers fill this in from `uris`. Bitwarden would add a value here as one more website.
+        uri: null,
         passwordRevisionDate: changed ? now : (old.passwordRevisionDate ?? null),
       };
       if (passkey) {
@@ -188,6 +223,13 @@ export async function encryptDraft(
       const identity: Record<string, unknown> = { ...(base?.identity ?? {}) };
       for (const field of IDENTITY_FIELDS) identity[field] = await enc(draft.identity[field]);
       request.identity = identity;
+    } else if (type === CipherType.SshKey && sshKey) {
+      request.sshKey = {
+        ...(base?.sshKey ?? {}),
+        privateKey: await enc(sshKey.privateKey),
+        publicKey: await enc(sshKey.publicKey),
+        keyFingerprint: await enc(sshKey.keyFingerprint),
+      };
     } else if (type === CipherType.SecureNote && !base) {
       request.secureNote = { type: 0 };
     }
@@ -328,7 +370,7 @@ async function encryptPasskey(
   };
 }
 
-/** The decrypted item as a draft, for the editor. */
+/** The decrypted item as a draft, for the editor. An SSH private key is left out. */
 export function toDraft(item: DecryptedCipher): ItemDraft {
   return {
     type: item.type,
@@ -364,6 +406,15 @@ export function toDraft(item: DecryptedCipher): ItemDraft {
         ? (Object.fromEntries(
             IDENTITY_FIELDS.map((f) => [f, item.identity?.[f] ?? '']),
           ) as IdentityDraft)
+        : null,
+    sshKey: item.sshKey
+      ? {
+          publicKey: item.sshKey.publicKey ?? '',
+          keyFingerprint: item.sshKey.keyFingerprint ?? '',
+          pending: null,
+        }
+      : item.type === CipherType.SshKey
+        ? emptySshKey()
         : null,
     fields: item.fields.map((f) => ({
       name: f.name,

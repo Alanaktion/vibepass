@@ -1,4 +1,4 @@
-import { CreditCard, KeyRound, Plus, StickyNote, UserRound } from 'lucide-preact';
+import { CreditCard, KeyRound, Plus, SquareTerminal, StickyNote, UserRound } from 'lucide-preact';
 import type { LucideIcon } from 'lucide-preact';
 import type { NewItemType } from '../../vault/draft';
 import { CipherType } from '../../vault/types';
@@ -10,6 +10,7 @@ const CHOICES: { type: NewItemType; label: string; icon: LucideIcon }[] = [
   { type: CipherType.SecureNote, label: 'Secure note', icon: StickyNote },
   { type: CipherType.Card, label: 'Card', icon: CreditCard },
   { type: CipherType.Identity, label: 'Identity', icon: UserRound },
+  { type: CipherType.SshKey, label: 'SSH key', icon: SquareTerminal },
 ];
 
 /** The "New item" button and its menu. */

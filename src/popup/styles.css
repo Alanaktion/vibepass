@@ -521,6 +521,10 @@ button.link {
   letter-spacing: 0.08em;
 }
 
+.field .value.concealed {
+  white-space: pre-wrap;
+}
+
 .field .value.multiline {
   white-space: pre-wrap;
   font-size: 0.9em;
@@ -749,6 +753,17 @@ legend {
 .custom-field + .custom-field {
   border-top: 1px solid var(--border);
   padding-top: 6px;
+}
+
+.ssh-key {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ssh-key code {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
 }
 
 .file-name {

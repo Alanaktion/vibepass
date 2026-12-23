@@ -85,12 +85,16 @@ export class ConflictError extends ApiError {
 }
 
 /**
- * Sent as `Bitwarden-Client-Version` on every request. Vaultwarden 1.38+ (like upstream
- * Bitwarden) refuses every login without the header, and refuses V2-encryption accounts
- * below 2026.10.1 — which Vibepass does not support yet, so it reports its own version
- * (keep in step with package.json; a test checks) rather than claiming a newer client's.
+ * Sent as `Bitwarden-Client-Version` on every request: the Bitwarden release whose vault format
+ * Vibepass keeps up with, not Vibepass's own version. Servers decide by it what a client can
+ * handle: both leave SSH keys out of a sync below 2024.12.0, so a lower number makes them vanish
+ * from the vault, and both refuse logins without it (Vaultwarden since 1.38).
+ *
+ * Keep it below 2025.11.0 until Vibepass supports V2-encryption accounts: Bitwarden servers let
+ * those log in from there (2026.10.1 on newer ones), and add bank accounts, passports, and
+ * driver's licenses at 2026.2.0.
  */
-export const CLIENT_VERSION = '0.1.1';
+export const CLIENT_VERSION = '2025.8.0';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -582,7 +586,12 @@ function errorFrom(status: number, body: unknown): ApiError {
   ) {
     return new ApiError('Email or master password is incorrect', status);
   }
-  if (/client copy of this (cipher|item) is out of date/i.test(message ?? '')) {
+  // Vaultwarden's wording, then Bitwarden's.
+  if (
+    /(client copy of this (cipher|item)|cannot be saved because it) is out of date/i.test(
+      message ?? '',
+    )
+  ) {
     return new ConflictError();
   }
   if (status === 401) return new ApiError('Your session expired. Log in again.', status);

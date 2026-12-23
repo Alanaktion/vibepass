@@ -26,7 +26,9 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
    - A changed password goes to the password history (newest first, 5 kept, as the official
      clients do), with `passwordRevisionDate`.
    - Attachments are sent back as the `attachments` and `attachments2` maps servers expect.
-   - Items in the sealed blob format (`data` set, no field-level `name`) are refused, not guessed.
+   - Items in the sealed blob format (`data` holds `format_version`, no field-level `name`) are
+     refused, not guessed. Bitwarden also fills `data` with a copy of the fields on ordinary
+     items; that copy is left out of saves, because the server would prefer it to the edit.
 2. **Not the SDK's `CiphersClient.encrypt`.** It would need the SDK's stateful client holding our
    keys (ADR 0001 keeps those layers out), and it serializes only the fields the pinned SDK
    knows, so a newer server field would be dropped on save.
@@ -71,8 +73,14 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
 - An edit can't lose data Vibepass doesn't show, including fields that don't exist yet.
 - Changing an item's collections never re-encrypts it: the whole new list goes to
   `collections_v2` (or the older `/collections`), and the answer is applied to the cache.
-- Cards, identities, and SSH keys can be renamed, noted, organized, and given custom fields;
-  their own fields are kept but not editable yet.
+- Cards and identities are fully editable (2026-11-26).
+- SSH keys (issue #3, 2026-12-23) are generated or imported with the SDK's own functions. The
+  editor never gets a private key: a new one waits in worker memory (`src/background/ssh-keys.ts`)
+  under a random handle that the save names, and an edit without a handle sends the stored key
+  back byte for byte. Nothing the popup says about a key is trusted when saving.
+- Vibepass reports Bitwarden client version 2025.8.0. Both servers leave SSH keys out of a sync
+  for clients before 2024.12.0, so reporting Vibepass's own version hid them. It stays below
+  2025.11.0, where Bitwarden servers start to let V2-encryption accounts log in.
 - New items always get a per-item key. Servers too old to know per-item keys (before 2024)
   are not supported for writes.
 - Self-hosted Bitwarden still needs a live run (its image couldn't be pulled in the build

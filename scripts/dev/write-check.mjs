@@ -53,9 +53,8 @@ const enc = new TextEncoder();
 
 /** @param {string} path @param {RequestInit} [init] */
 async function call(path, init = {}) {
-  // Vaultwarden 1.38+ refuses logins without a client-version header.
   const headers = new Headers(init.headers);
-  headers.set('Bitwarden-Client-Version', '0.1.0');
+  headers.set('Bitwarden-Client-Version', '2025.8.0');
   const res = await fetch(`${base}${path}`, { ...init, headers });
   const text = await res.text();
   if (!res.ok) throw new Error(`${path}: ${String(res.status)}`);
@@ -360,6 +359,65 @@ try {
       view.identity.postalCode === '97477' &&
       view.identity.passportNumber === 'X1234567' &&
       view.identity.ssn == null,
+  );
+  await popup.keyboard.press('Escape');
+
+  // A new SSH key through the popup: generated in the worker, its private key never shown.
+  await popup.getByRole('button', { name: 'New item' }).click();
+  await popup.getByRole('menuitem', { name: 'SSH key' }).click();
+  await popup.getByLabel('Name', { exact: true }).fill('Vibepass SSH key');
+  if (shots) await popup.screenshot({ path: join(shots, 'ssh-new.png'), fullPage: true });
+  await popup.getByRole('button', { name: 'Generate' }).click();
+  await popup.getByText('SHA256:').waitFor();
+  const madeFingerprint = await popup.getByText('SHA256:').textContent();
+  const editorHtml = await popup.content();
+  if (shots) await popup.screenshot({ path: join(shots, 'ssh-generated.png'), fullPage: true });
+  await popup.getByRole('button', { name: 'Save' }).click();
+  await popup.getByRole('button', { name: 'Edit' }).waitFor();
+  const ssh = (await send('vault:search', { query: 'Vibepass SSH key' })).data[0];
+  server = await officialRead();
+  view = server.views.get(ssh.id);
+  const madeKey = view?.sshKey;
+  check(
+    'new SSH key reads back in the official client',
+    view?.type === 5 &&
+      madeKey?.fingerprint === madeFingerprint &&
+      madeKey.publicKey.startsWith('ssh-ed25519 ') &&
+      glue.import_ssh_key(madeKey.privateKey).publicKey === madeKey.publicKey &&
+      !editorHtml.includes('PRIVATE KEY'),
+  );
+  await popup.getByRole('button', { name: 'Reveal Private key' }).click();
+  await popup.getByText('BEGIN OPENSSH PRIVATE KEY').waitFor();
+  if (shots) await popup.screenshot({ path: join(shots, 'ssh-revealed.png'), fullPage: true });
+
+  // Replacing it with an imported key, pasted into the editor.
+  const importable = glue.generate_ssh_key('Ed25519');
+  await popup.getByRole('button', { name: 'Edit' }).click();
+  await popup.getByRole('button', { name: 'Replace key' }).click();
+  await popup.getByRole('button', { name: 'Import a private key' }).click();
+  await popup.getByLabel('Private key').fill('not a key');
+  await popup.getByRole('button', { name: 'Import', exact: true }).click();
+  await popup.getByText('isn’t a private key').waitFor();
+  if (shots) await popup.screenshot({ path: join(shots, 'ssh-import.png'), fullPage: true });
+  await popup.getByLabel('Private key').fill(importable.privateKey);
+  await popup.getByText(importable.fingerprint).waitFor();
+  if (shots) await popup.screenshot({ path: join(shots, 'ssh-replaced.png'), fullPage: true });
+  await popup.getByLabel('Notes', { exact: true }).fill('imported');
+  await popup.getByRole('button', { name: 'Save' }).click();
+  await popup.getByRole('button', { name: 'Edit' }).waitFor();
+  server = await officialRead();
+  view = server.views.get(ssh.id);
+  check(
+    'edited SSH key reads back in the official client',
+    view?.notes === 'imported' &&
+      view.sshKey?.fingerprint === importable.fingerprint &&
+      view.sshKey.publicKey === importable.publicKey &&
+      view.sshKey.privateKey === importable.privateKey,
+  );
+  await send('vault:sync');
+  check(
+    'SSH key is still in the vault after a sync',
+    (await send('vault:search', { query: 'Vibepass SSH key' })).data[0]?.id === ssh.id,
   );
   await popup.keyboard.press('Escape');
 

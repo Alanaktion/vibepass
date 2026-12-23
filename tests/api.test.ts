@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient, CLIENT_VERSION, TwoFactorRequiredError, normalizeBaseUrl } from '../src/api';
-import pkg from '../package.json';
 import { KdfType } from '../src/crypto';
 
 describe('normalizeBaseUrl', () => {
@@ -75,7 +74,8 @@ describe('ApiClient', () => {
     expect((requests[0]!.init!.headers as Record<string, string>)['Bitwarden-Client-Version']).toBe(
       CLIENT_VERSION,
     );
-    expect(CLIENT_VERSION).toBe(pkg.version);
+    // SSH keys need 2024.12.0; V2-encryption accounts, which Vibepass can't read, 2025.11.0.
+    expect(CLIENT_VERSION).toBe('2025.8.0');
     expect(requests[0]!.init!.redirect).toBe('error');
     expect(Object.fromEntries(form)).toEqual({
       grant_type: 'password',
@@ -118,6 +118,17 @@ describe('ApiClient', () => {
     api.setAccessToken('tok');
     await expect(api.sync()).rejects.toThrow('Database is on fire');
     expect((requests[0]!.init!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('recognizes a stale copy in both servers’ words', async () => {
+    for (const message of [
+      'The client copy of this cipher is out of date. Resync the client and try again.',
+      'The item cannot be saved because it is out of date. To edit this item, first sync your vault, or log out and back in.',
+    ]) {
+      const { api } = client(() => json(400, { message }));
+      api.setAccessToken('tok');
+      await expect(api.updateCipher('a', {})).rejects.toMatchObject({ code: 'conflict' });
+    }
   });
 
   it('reports an unreachable server', async () => {

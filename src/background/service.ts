@@ -36,6 +36,11 @@ import {
   encryptString,
   generate,
   generateForRules,
+  generateSshKey,
+  importSshKey,
+  SshImportError,
+  type SshImportProblem,
+  type SshKeyPair,
   toBase64,
   unwrapKey,
   unwrapUserKey,
@@ -43,6 +48,7 @@ import {
 } from '../crypto';
 import { CodedError } from '../shared/errors';
 import { RepromptGrants } from './reprompt';
+import { PendingSshKeys } from './ssh-keys';
 import { log } from '../shared/log';
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachment-port';
 import { UploadStoppedError, type UploadHooks } from '../shared/upload';
@@ -122,6 +128,8 @@ import {
   type PasswordHistoryEntry,
   type SaveTarget,
   type ScopeView,
+  type SshKeyAlgorithm,
+  type SshKeyDraft,
   type TrashItem,
 } from '../vault/types';
 
@@ -251,6 +259,8 @@ export class VaultService {
   private session: UnlockedSession | null = null;
   /** Popup sessions that already passed the master password re-prompt. */
   readonly grants = new RepromptGrants(() => this.deps.now());
+  /** New SSH keys the editor hasn't saved yet. Dropped on lock. */
+  private readonly sshKeys = new PendingSshKeys();
   private syncing: Promise<void> | null = null;
   /** A token refresh in flight: live sync and a sync often need one at the same moment. */
   private refreshing: { key: SymmetricKey; token: Promise<string> } | null = null;
@@ -1194,6 +1204,7 @@ export class VaultService {
     const wasUnlocked = this.vault.isUnlocked;
     this.vault.lock();
     this.grants.revokeAll();
+    this.sshKeys.clear();
     this.search.clear();
     this.indexed = null;
     this.session = null;
@@ -1862,6 +1873,11 @@ export class VaultService {
       draft.login = original.login;
       draft.fields = original.fields;
     }
+    const pending = draft.type === CipherType.SshKey ? draft.sshKey?.pending : null;
+    if (pending && previous && !previous.viewPassword) {
+      throw new Error('Your organization doesn’t let you replace this key');
+    }
+    const sshKey = pending ? this.sshKeys.get(pending) : undefined;
     const targetKey = orgKey ?? ownerKey;
     const from =
       base && moving && orgKey && owner.organizationId
@@ -1877,7 +1893,7 @@ export class VaultService {
         now: new Date(this.deps.now()),
         organizationId: owner.organizationId,
       },
-      passkey,
+      { passkey, sshKey },
     );
     this.assertKey(userKey);
     const { collectionIds } = owner;
@@ -1897,16 +1913,28 @@ export class VaultService {
       if (changed) {
         const answer = await this.sendCollections(api, request.id, collectionIds);
         if (!answer) {
-          // The user may have moved it somewhere they can't see.
-          await this.settleVisibility(request.id);
+          // The user may have moved it somewhere they can't see. The save itself worked, so a
+          // sync that fails now is left to the next one.
+          if (pending) this.sshKeys.delete(pending);
+          await this.settleVisibility(request.id).catch(() => {
+            log.warn('Saved an item but could not sync afterwards');
+          });
           return request.id;
         }
         saved = { ...saved, ...answer };
       }
     }
+    // The server has the key now. Until here a failed step can be tried again with the handle.
+    if (pending) this.sshKeys.delete(pending);
     // Some servers leave collections (and a moved item's folder) out of the answer.
     if (owner.organizationId && !saved.collectionIds?.length) saved = { ...saved, collectionIds };
-    await this.applyCipher(account, saved);
+    try {
+      await this.applyCipher(account, saved);
+    } catch {
+      // The save itself worked. Reporting a failure would invite a retry, and a second copy of a
+      // new item; the next sync brings the view up to date.
+      log.warn('Saved an item but could not update the local copy');
+    }
     return saved.id;
   }
 
@@ -2473,6 +2501,36 @@ export class VaultService {
     return password;
   }
 
+  /** Generate an SSH key pair. The private key waits in the worker until the item is saved. */
+  async generateSshKey(algorithm: SshKeyAlgorithm): Promise<SshKeyDraft> {
+    return this.holdSshKey(() => generateSshKey(algorithm));
+  }
+
+  /** Read a pasted private key, and hold it like a generated one. */
+  async importSshKey(privateKey: string, passphrase?: string): Promise<SshKeyDraft> {
+    return this.holdSshKey(async () => {
+      try {
+        return await importSshKey(privateKey, passphrase);
+      } catch (error) {
+        if (!(error instanceof SshImportError)) throw error;
+        const message = SSH_IMPORT_MESSAGE[error.problem];
+        if (error.problem === 'passphrase-needed' || error.problem === 'wrong-passphrase') {
+          throw new CodedError(message, 'ssh-passphrase');
+        }
+        throw new Error(message, { cause: error });
+      }
+    });
+  }
+
+  private async holdSshKey(make: () => Promise<SshKeyPair>): Promise<SshKeyDraft> {
+    await this.ready;
+    const userKey = this.vault.key;
+    if (!userKey) throw new CodedError('Vibepass is locked', 'locked');
+    const pair = await make();
+    this.assertKey(userKey);
+    return this.sshKeys.add(pair);
+  }
+
   /** Generated passwords, newest first. Entries we can't read (another account) are skipped. */
   async generatorHistory(): Promise<PasswordHistoryEntry[]> {
     await this.ready;
@@ -2524,6 +2582,14 @@ export class VaultService {
     if (cached) await this.showVault(cached);
   }
 }
+
+const SSH_IMPORT_MESSAGE: Record<SshImportProblem, string> = {
+  unreadable:
+    'That isn’t a private key Vibepass can read. Paste the whole file, first and last lines included.',
+  'passphrase-needed': 'This key has a passphrase. Enter it to import the key.',
+  'wrong-passphrase': 'That passphrase doesn’t open this key',
+  type: 'This key is in an older format or of a type Bitwarden can’t store. Running “ssh-keygen -p -f” on the key file converts older formats.',
+};
 
 function attachmentList(item: DecryptedCipher): AttachmentSummary[] {
   return item.attachments.map(({ id, fileName, sizeName }) => ({ id, fileName, sizeName }));

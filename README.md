@@ -82,8 +82,10 @@ autofill, and a calm item view. Nothing to migrate.
   shows the browser-wide shortcuts as the browser has them now, a button to change them, and
   the keys that work inside Vibepass and in the inline menu.
 - **Editing** (after turning it on in Settings, Vault): the + button starts a new login (for the current
-  site), secure note, card, or identity. Cards fill in the brand from the number; card numbers,
-  security codes, and identity documents stay masked in the editor until you show them. In an
+  site), secure note, card, identity, or SSH key. Cards fill in the brand from the number; card
+  numbers, security codes, and identity documents stay masked in the editor until you show them.
+  SSH keys can be generated (Ed25519 or RSA) or imported by pasting a private key, with its
+  passphrase if it has one; the private key shows only when you reveal it on the item. In an
   item, the pencil (or E) edits it and the star favorites it; the folder menu and
   "Move to trash" are under the fields. In the editor, Ctrl+S (⌘S) saves and Escape cancels.
   If the item changed on another device since you opened it, Vibepass asks before saving over
