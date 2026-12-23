@@ -12,6 +12,7 @@ import type { StoredGeneratorOptions } from '../storage/generator';
 import type { Settings } from '../storage/settings';
 import type { TotpCode } from '../vault/totp';
 import type {
+  AttachmentSummary,
   CipherDetail,
   CipherType,
   EditableItem,
@@ -122,6 +123,16 @@ export interface RepromptFields {
   /** The PIN instead of the master password, when the user turned that on. */
   pin?: string;
   session?: string;
+}
+
+/** An item's attachments after one was added or deleted. */
+export interface AttachmentChange {
+  attachments: AttachmentSummary[];
+  /**
+   * The revision for an open editor to save against. It moves on only when nothing but the
+   * attachments changed since the editor's copy, so another device's edit is still a conflict.
+   */
+  revisionDate: string | null;
 }
 
 /** A bulk action on many items (issue #15). Trash moves items to the trash, as one would. */
@@ -345,9 +356,10 @@ export interface MessageMap {
   'vault:item': { request: { id: string } & RepromptFields; response: CipherDetail };
   'vault:reveal': { request: { id: string; fieldId: string } & RepromptFields; response: string };
   'vault:totp': { request: { id: string } & RepromptFields; response: TotpCode };
-  'vault:attachment': {
-    request: { id: string; attachmentId: string } & RepromptFields;
-    response: { fileName: string; base64: string };
+  /** Delete a file from an item. Adding and downloading use a port (attachment-port.ts). */
+  'vault:delete-attachment': {
+    request: { id: string; attachmentId: string; revisionDate?: string };
+    response: AttachmentChange;
   };
   'vault:edit': { request: { id: string } & RepromptFields; response: EditableItem };
   'vault:save': { request: SaveItemRequest; response: { id: string } };
@@ -502,7 +514,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:item',
   'vault:reveal',
   'vault:totp',
-  'vault:attachment',
+  'vault:delete-attachment',
   'vault:edit',
   'vault:save',
   'vault:organize',

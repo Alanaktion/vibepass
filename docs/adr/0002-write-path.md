@@ -56,6 +56,12 @@ pins one SDK version, so whatever writes must not depend on knowing every field.
 9. **Generator history is encrypted** with the user key in `storage.local` (20 entries), like
    the refresh token, and cleared on logout.
 
+10. **Attachments apply right away** (added 2026-12-23, issue #6). Each file gets its own key,
+    wrapped with the item's key. The server reserves a place, then takes the encrypted file; if
+    that fails or is stopped, the worker deletes the reserved place. The item's revision moves on
+    with every attachment, so the worker tells an open editor the new revision, but only when
+    nothing else on the item changed: another device's edit is still a conflict on save.
+
 ## Consequences
 
 - An edit can't lose data Vibepass doesn't show, including fields that don't exist yet.

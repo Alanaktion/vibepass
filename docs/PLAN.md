@@ -394,7 +394,14 @@ Prioritized from beta feedback. Candidates from the spec:
   browser session). Checked by `tests/biometric.test.ts` and `scripts/dev/biometric-check.mjs` (8 of 8
   in Chromium with a virtual authenticator against Vaultwarden 1.37.5). Not yet: a check on a
   real Mac and Windows machine, and biometrics answering re-prompt.
-- Attachment upload.
+- Attachments (issue #6), **built 2026-12-23**: add (with progress and Stop) and delete from the
+  editor; from the popup, adding continues in the full view, because the file picker closes the
+  popup. Files move between page and worker in pieces over a port
+  (`src/shared/attachment-port.ts`), since extension messages stop at 64 MB, and Chrome uploads
+  from the offscreen document to report progress. Checked by `tests/attachments.test.ts` (with
+  the SDK as the oracle) and `write-check.mjs` (30 of 30 on Vaultwarden, including a 70 MB
+  file). Not yet: self-hosted Bitwarden and Firefox live, and servers that keep attachments in
+  Azure storage.
 - "Sign in with" provider logins (issue #11), **built 2026-12-03** ([ADR
   0007](adr/0007-sign-in-with-providers.md)): a `Sign in with` custom field per provider, editor
   and item view, provider button detection and click, the save banner after a provider click,

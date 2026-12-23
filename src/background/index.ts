@@ -11,6 +11,7 @@ import browser from '../shared/browser';
 import { writeClipboardText } from '../shared/clipboard';
 import { log } from '../shared/log';
 import { trace } from '../shared/trace';
+import { xhrUpload } from '../shared/upload';
 import type { OffscreenRequest, StatusEvent } from '../shared/messages';
 import { createSearchIndex } from '../search';
 import {
@@ -35,6 +36,9 @@ import { AUTO_LOCK_ALARM, createAutoLock } from './autolock';
 import { CLIPBOARD_ALARM, createClipboard } from './clipboard';
 import { createHandlers, finishBiometricFor } from './handlers';
 import { openFullView } from './full-view';
+import { listenForAttachments } from './attachments';
+import { ensureOffscreen } from './offscreen';
+import { offscreenUpload } from './upload';
 import { listenForPopups } from './reprompt';
 import { createLiveSync, openWebSocket } from './live-sync';
 import { createRouter } from './router';
@@ -52,7 +56,12 @@ const settings = () => settingsCache;
 const vault = new VaultState();
 const search = createSearchIndex();
 const service = new VaultService(vault, search, {
-  createApi: (serverUrl) => new ApiClient({ baseUrl: serverUrl }),
+  createApi: (serverUrl) =>
+    new ApiClient(
+      { baseUrl: serverUrl },
+      undefined,
+      __BROWSER__ === 'firefox' ? xhrUpload : offscreenUpload,
+    ),
   account: { load: loadAccount, save: saveAccount, clear: clearAccount, deviceId },
   session: sessionStore,
   cache: vaultCache,
@@ -106,30 +115,12 @@ const liveSync = createLiveSync({
 /** Chrome workers have no DOM: write the clipboard through an offscreen document. */
 async function writeClipboard(text: string): Promise<void> {
   if (__BROWSER__ === 'firefox') return writeClipboardText(text);
-  const offscreen = (globalThis as { chrome?: { offscreen?: ChromeOffscreen } }).chrome?.offscreen;
-  if (!offscreen) throw new Error('Clipboard is not available');
-  if (!(await offscreen.hasDocument())) {
-    await offscreen
-      .createDocument({
-        url: 'offscreen/index.html',
-        reasons: ['CLIPBOARD'],
-        justification: 'Clear copied passwords from the clipboard after a timeout',
-      })
-      .catch((error: unknown) => {
-        // Two copies racing to create it is fine; anything else is not.
-        if (!(error instanceof Error && /single offscreen/i.test(error.message))) throw error;
-      });
-  }
+  await ensureOffscreen();
   const request: OffscreenRequest = { source: 'vibepass', type: 'offscreen:write-clipboard', text };
   const reply: unknown = await browser.runtime.sendMessage(request);
   if (!reply || typeof reply !== 'object' || !('ok' in reply) || reply.ok !== true) {
     throw new Error('Could not write the clipboard');
   }
-}
-
-interface ChromeOffscreen {
-  hasDocument(): Promise<boolean>;
-  createDocument(options: { url: string; reasons: string[]; justification: string }): Promise<void>;
 }
 
 const clipboard = createClipboard({
@@ -230,6 +221,12 @@ browser.tabs.onRemoved.addListener((tabId) => {
 listenForPopups(
   browser.runtime.onConnect,
   service.grants,
+  browser.runtime.id,
+  browser.runtime.getURL(''),
+);
+listenForAttachments(
+  browser.runtime.onConnect,
+  service,
   browser.runtime.id,
   browser.runtime.getURL(''),
 );

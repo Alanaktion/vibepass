@@ -10,7 +10,13 @@ import {
   type VaultStatus,
 } from '../src/shared/messages';
 import { DEFAULT_SETTINGS } from '../src/storage/settings';
-import { CipherType, FieldType, type CipherDetail, type SearchHit } from '../src/vault/types';
+import {
+  CipherType,
+  FieldType,
+  type AttachmentSummary,
+  type CipherDetail,
+  type SearchHit,
+} from '../src/vault/types';
 
 const base: VaultStatus = {
   state: 'unlocked',
@@ -616,6 +622,7 @@ describe('popup', () => {
       revisionDate: '2026-11-25T00:00:00.000Z',
       organization: null,
       owner: { organizationId: null, collectionIds: [] as string[] },
+      attachments: [] as AttachmentSummary[],
       draft: {
         type: CipherType.Login,
         name: 'Example Login',
@@ -642,6 +649,51 @@ describe('popup', () => {
         'vault:save': () => ({ ok: true, data: { id: 'a' } }),
         ...overrides,
       });
+
+    it('deletes an attachment after a confirmation, and saves against the new revision', async () => {
+      const calls = writeBackend({
+        'vault:edit': () => ({
+          ok: true,
+          data: {
+            ...structuredClone(editable),
+            attachments: [{ id: 'f1', fileName: 'tax.pdf', sizeName: '2 KB' }],
+          },
+        }),
+        'vault:delete-attachment': () => ({
+          ok: true,
+          data: { attachments: [], revisionDate: 'after-delete' },
+        }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete tax.pdf' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(calls.some((c) => c.type === 'vault:delete-attachment')).toBe(false);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete file' }));
+      await waitFor(() => {
+        expect(screen.queryByText('tax.pdf')).toBeNull();
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+          revisionDate: 'after-delete',
+        });
+      });
+    });
+
+    it('adds files in the full view, since the file picker closes the popup', async () => {
+      const calls = writeBackend({ 'ui:open-full': () => ({ ok: true, data: undefined }) });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add file' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'ui:open-full')?.payload).toEqual({
+          target: { kind: 'edit', id: 'a' },
+        });
+      });
+    });
 
     it('hides editing while it is turned off', async () => {
       backend(base);

@@ -252,6 +252,7 @@ export interface EditableItem {
   /** Where the item is saved now. */
   owner: ItemOwner;
   draft: ItemDraft;
+  attachments: AttachmentSummary[];
 }
 
 /** Where an item is saved: the user's own vault (no organization), or an organization's collections. */

@@ -44,6 +44,8 @@ export interface FakeServer {
   forms: URLSearchParams[];
   /** Write requests (method, path, and JSON body), in order. */
   writes: { method: string; path: string; body: Record<string, unknown> | null }[];
+  /** Encrypted attachment files the server holds, by attachment id. */
+  files: Map<string, Blob>;
 }
 
 const json = (status: number, body: unknown) =>
@@ -65,6 +67,7 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
     routes: new Map(),
     forms: [],
     writes: [],
+    files: new Map(),
     fetch: (url, init) => {
       const path = new URL(url).pathname;
       server.calls.push(path);
@@ -93,6 +96,24 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
       }
       if (method !== 'GET' && path.startsWith('/api/')) {
         return Promise.resolve(writeRoute(server, method, path, init?.body));
+      }
+      const details = /^\/api\/ciphers\/([^/]+)\/details$/.exec(path);
+      if (details) {
+        const cipher = server.sync.ciphers.find((c) => c.id === details[1]);
+        return Promise.resolve(cipher ? json(200, cipher) : json(404, { message: 'Not found' }));
+      }
+      const attachment = /^\/api\/ciphers\/([^/]+)\/attachment\/([^/]+)$/.exec(path);
+      if (attachment) {
+        const cipher = server.sync.ciphers.find((c) => c.id === attachment[1]);
+        const meta = cipher?.attachments?.find((a) => a.id === attachment[2]);
+        return Promise.resolve(
+          meta
+            ? json(200, { ...meta, url: `https://vault.example.com/files/${meta.id}` })
+            : json(404, { message: "Attachment doesn't exist" }),
+        );
+      }
+      if (path.startsWith('/files/')) {
+        return Promise.resolve(new Response(server.files.get(path.slice('/files/'.length))));
       }
       if (path === '/api/accounts/revision-date')
         return Promise.resolve(json(200, server.revision));
@@ -269,6 +290,38 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
   const cipher = find(parts[2]);
   if (!cipher) return json(404, { message: "Cipher doesn't exist" });
   const action = parts[3];
+  if (action === 'attachment') {
+    const attachmentId = parts[4];
+    if (attachmentId === 'v2') {
+      if (body?.lastKnownRevisionDate !== cipher.revisionDate) {
+        return json(400, {
+          message:
+            'The client copy of this cipher is out of date. Resync the client and try again.',
+        });
+      }
+      const id = `attachment-${String(serial)}`;
+      cipher.attachments = [
+        ...(cipher.attachments ?? []),
+        {
+          id,
+          fileName: body.fileName as string,
+          key: body.key as string,
+          size: String(body.fileSize),
+          sizeName: `${String(body.fileSize)} Bytes`,
+        },
+      ];
+      cipher.revisionDate = now;
+      return json(200, { attachmentId: id, fileUploadType: 0, url: '/elsewhere' });
+    }
+    if (method === 'DELETE') {
+      cipher.attachments = (cipher.attachments ?? []).filter((a) => a.id !== attachmentId);
+      cipher.revisionDate = now;
+      server.files.delete(attachmentId!);
+      return new Response(null, { status: 200 });
+    }
+    server.files.set(attachmentId!, (raw as FormData).get('data') as Blob);
+    return new Response(null, { status: 200 });
+  }
   if (method === 'DELETE') {
     sync.ciphers = sync.ciphers.filter((c) => c !== cipher);
     return new Response(null, { status: 200 });

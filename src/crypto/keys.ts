@@ -126,6 +126,31 @@ export async function wrapKey(key: SymmetricKey, wrappingKey: SymmetricKey): Pro
   return (await sdk()).wrap_symmetric_key(key, wrappingKey);
 }
 
+/**
+ * Encrypt a file for upload with a key of its own, as the official clients do. Returns the
+ * encrypted file, and its key wrapped with the item's key.
+ */
+export async function encryptFile(
+  plain: Uint8Array,
+  itemKey: SymmetricKey,
+): Promise<{ data: Uint8Array<ArrayBuffer>; key: EncString }> {
+  const crypto = await sdk();
+  const fileKey = crypto.make_user_key_aes256_cbc_hmac();
+  try {
+    return {
+      // The SDK copies out of WASM memory into a plain ArrayBuffer.
+      data: crypto.symmetric_encrypt_filedata(plain, fileKey) as Uint8Array<ArrayBuffer>,
+      key: crypto.wrap_symmetric_key(fileKey, itemKey),
+    };
+  } finally {
+    fileKey.fill(0);
+  }
+}
+
+export async function decryptFile(data: Uint8Array, fileKey: SymmetricKey): Promise<Uint8Array> {
+  return (await sdk()).symmetric_decrypt_filedata(data, fileKey);
+}
+
 /** Thrown when a PIN does not decrypt the PIN-protected user key. */
 export class WrongPinError extends Error {
   constructor() {

@@ -107,6 +107,7 @@ function backend(overrides: Partial<Record<MessageType, Responder>> = {}) {
         revisionDate: 'r',
         organization: null,
         owner: { organizationId: null, collectionIds: [] },
+        attachments: [],
         draft: {
           type: CipherType.Login,
           name: 'Alpha',
@@ -270,5 +271,72 @@ describe('full view', () => {
     const event = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('uploads a picked file with progress, holds Save meanwhile, and can be stopped', async () => {
+    backend();
+    const listeners: ((m: unknown) => void)[] = [];
+    const port = {
+      postMessage: vi.fn(),
+      disconnect: vi.fn(),
+      onDisconnect: { addListener: vi.fn() },
+      onMessage: { addListener: (fn: (m: unknown) => void) => listeners.push(fn) },
+    };
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const input = await screen.findByLabelText<HTMLInputElement>('File to attach');
+    vi.mocked(browser.runtime.connect).mockReturnValue(port as never);
+    const pick = () => {
+      const file = new File(['hello'], 'notes.txt');
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      fireEvent.change(input);
+    };
+    const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+    const worker = (message: unknown) => {
+      for (const fn of listeners) fn(message);
+    };
+
+    pick();
+    expect(port.postMessage).toHaveBeenCalledWith({
+      type: 'add',
+      id: 'a',
+      fileName: 'notes.txt',
+      size: 5,
+      revisionDate: 'r',
+    });
+    worker({ type: 'pull', offset: 0, length: 5 });
+    await waitFor(() => {
+      expect(port.postMessage).toHaveBeenCalledWith({ type: 'chunk', base64: btoa('hello') });
+    });
+    worker({ type: 'progress', phase: 'uploading', loaded: 40, total: 100 });
+    expect(await screen.findByText('Uploading… 40%')).toBeTruthy();
+    expect(save().disabled).toBe(true);
+    worker({
+      type: 'done',
+      result: {
+        ok: true,
+        data: {
+          attachments: [{ id: 'f', fileName: 'notes.txt', sizeName: '5 B' }],
+          revisionDate: 'r2',
+        },
+      },
+    });
+    expect(await screen.findByRole('button', { name: 'Delete notes.txt' })).toBeTruthy();
+    expect(save().disabled).toBe(false);
+
+    // The server's reason is shown as it is.
+    listeners.length = 0;
+    pick();
+    worker({ type: 'done', result: { ok: false, error: 'You need premium.' } });
+    expect((await screen.findByRole('alert')).textContent).toBe('You need premium.');
+
+    port.disconnect.mockClear();
+    pick();
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    await waitFor(() => {
+      expect(save().disabled).toBe(false);
+    });
+    expect(port.disconnect).toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

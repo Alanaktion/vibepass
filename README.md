@@ -88,6 +88,11 @@ autofill, and a calm item view. Nothing to migrate.
   "Move to trash" are under the fields. In the editor, Ctrl+S (⌘S) saves and Escape cancels.
   If the item changed on another device since you opened it, Vibepass asks before saving over
   it. Folders and the trash (restore, or delete for good) are in Settings, Vault.
+- **Attachments:** the editor lists an item's files. "Add file" encrypts a file and uploads it
+  with progress (500 MB at most; you can stop it), and the trash button deletes one for good,
+  after a confirmation. Both happen right away, without saving the item. Browsers close the popup
+  when a file picker opens, so from the popup "Add file" continues in the full view. On
+  Bitwarden, adding files needs a premium account or an organization that allows it.
 - **Organizations:** if you belong to one, the editor's "Saved in" picker saves a new item to an
   organization instead of your own vault, in the collections you tick (only collections you can
   add items to are offered). Picking an organization for one of your own items moves it there,
@@ -346,7 +351,7 @@ node scripts/dev/biometric-check.mjs http://127.0.0.1:8000 live@example.test
 `form-fill-check.mjs` saves a card, a re-prompt card, and an identity, then fills them into
 local checkout pages through the inline menu and the popup. `frame-fill-check.mjs` does the same
 with card fields and logins in frames from other origins, served over local https (it needs
-`openssl`). `write-check.mjs` writes to the vault (create, edit, conflicts, folders, trash, the save banner)
+`openssl`). `write-check.mjs` writes to the vault (create, edit, attachments, conflicts, folders, trash, the save banner)
 and reads every write back with Bitwarden's own cipher code from a separate login.
 `org-write-check.mjs` creates an item in the seeded organization, changes its collections, and
 moves the seeded personal login (with its attachment) into the organization.
