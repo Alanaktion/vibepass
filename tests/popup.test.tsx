@@ -48,7 +48,9 @@ const detail: CipherDetail = {
   favorite: false,
   folder: 'Work',
   organization: null,
+  organizationId: null,
   collections: [],
+  collectionIds: [],
   uris: [{ uri: 'https://login.example.com', match: null }],
   sections: [
     {
@@ -773,9 +775,9 @@ describe('popup', () => {
         id: 'org1',
         name: 'Acme',
         collections: [
-          { id: 'c-eng', name: 'Engineering', readOnly: false },
-          { id: 'c-ops', name: 'Operations', readOnly: false },
-          { id: 'c-ro', name: 'Finance', readOnly: true },
+          { id: 'c-eng', name: 'Engineering', readOnly: false, noRemove: false },
+          { id: 'c-ops', name: 'Operations', readOnly: false, noRemove: false },
+          { id: 'c-ro', name: 'Finance', readOnly: true, noRemove: false },
         ],
       },
     ];
@@ -866,6 +868,125 @@ describe('popup', () => {
           owner: { organizationId: 'org1', collectionIds: ['c-eng', 'c-ro', 'c-ops'] },
         });
       });
+    });
+
+    const orgDetail = {
+      ...detail,
+      organization: 'Acme',
+      organizationId: 'org1',
+      collections: ['Engineering', 'Finance'],
+      collectionIds: ['c-eng', 'c-ro'],
+    };
+    const saveTargets = () => ({
+      ok: true as const,
+      data: { personal: true, targets, preferred: null },
+    });
+
+    it('changes an item’s collections from the item view', async () => {
+      const calls = writeBackend({
+        'vault:item': () => ({ ok: true, data: orgDetail }),
+        'vault:save-targets': saveTargets,
+        'vault:set-collections': () => ({ ok: true, data: { visible: true } }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Change collections' }));
+      const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+      expect(save.disabled).toBe(true);
+      expect(document.activeElement).toBe(screen.getByLabelText('Engineering'));
+      expect(screen.getByLabelText<HTMLInputElement>('Finance').disabled).toBe(true);
+      // Escape closes the dialog, not the item.
+      fireEvent.keyDown(screen.getByLabelText('Engineering'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      const opener = screen.getByRole('button', { name: 'Change collections' });
+      expect(document.activeElement).toBe(opener);
+      fireEvent.click(opener);
+      // Tab stays in the dialog. Save is off until something changes, so Cancel is last.
+      const first = screen.getByLabelText('Engineering');
+      fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+      fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+      expect(document.activeElement).toBe(first);
+      fireEvent.click(screen.getByLabelText('Engineering'));
+      fireEvent.click(screen.getByLabelText('Operations'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Collections changed')).toBeTruthy();
+      expect(calls.find((c) => c.type === 'vault:set-collections')?.payload).toEqual({
+        id: 'a',
+        collectionIds: ['c-ro', 'c-ops'],
+      });
+    });
+
+    it('keeps the collections dialog open on an error, and leaves an item that is gone', async () => {
+      let visible = false;
+      const calls = writeBackend({
+        'vault:item': () => ({ ok: true, data: { ...orgDetail, collectionIds: ['c-eng'] } }),
+        'vault:save-targets': saveTargets,
+        'vault:set-collections': () =>
+          visible ? { ok: true, data: { visible: false } } : { ok: false, error: 'Not allowed' },
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Change collections' }));
+      fireEvent.click(screen.getByLabelText('Engineering'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(/has to stay in at least one collection/)).toBeTruthy();
+      expect(calls.some((c) => c.type === 'vault:set-collections')).toBe(false);
+      fireEvent.click(screen.getByLabelText('Operations'));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Not allowed')).toBeTruthy();
+      visible = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Moved to collections you can’t see')).toBeTruthy();
+      expect(await screen.findByLabelText('Search vault')).toBeTruthy();
+    });
+
+    it('keeps the picker’s choices through a sync, on top of what the sync brought', async () => {
+      let version = 1;
+      let collectionIds = ['c-eng'];
+      const calls = writeBackend({
+        'vault:status': () => ({ ok: true, data: { ...base, version } }),
+        'vault:item': () => ({ ok: true, data: { ...orgDetail, collectionIds } }),
+        'vault:save-targets': saveTargets,
+        'vault:set-collections': () => ({ ok: true, data: { visible: true } }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Change collections' }));
+      fireEvent.click(screen.getByLabelText('Operations'));
+      // Someone else added it to Finance meanwhile.
+      version = 2;
+      collectionIds = ['c-eng', 'c-ro'];
+      const loads = () => calls.filter((c) => c.type === 'vault:item').length;
+      const before = loads();
+      const listener = vi.mocked(browser.runtime.onMessage.addListener).mock.calls.at(-1)![0] as (
+        message: unknown,
+      ) => void;
+      listener({
+        source: 'vibepass',
+        type: 'event:status',
+        payload: { ...base, version },
+      });
+      await waitFor(() => {
+        expect(loads()).toBeGreaterThan(before);
+      });
+      expect((await screen.findByLabelText<HTMLInputElement>('Finance')).checked).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Operations').checked).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:set-collections')?.payload).toEqual({
+          id: 'a',
+          collectionIds: ['c-eng', 'c-ro', 'c-ops'],
+        });
+      });
+    });
+
+    it('offers no collections picker on a personal item', async () => {
+      writeBackend({ 'vault:save-targets': saveTargets });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      await screen.findByRole('button', { name: 'Move to trash' });
+      expect(screen.queryByRole('button', { name: 'Change collections' })).toBeNull();
     });
 
     it('rejects an invalid one-time password key before saving', async () => {

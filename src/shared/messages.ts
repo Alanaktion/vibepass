@@ -355,6 +355,14 @@ export interface MessageMap {
     request: { id: string; favorite?: boolean; folderId?: string | null };
     response: undefined;
   };
+  /**
+   * Change which collections an organization item is in. `visible` is false when that left it
+   * only in collections the user can't see, so it is gone from their vault.
+   */
+  'vault:set-collections': {
+    request: { id: string; collectionIds: string[] };
+    response: { visible: boolean };
+  };
   'vault:trash-item': { request: { id: string }; response: undefined };
   /** Trash, favorite, or move many items at once, from the full view (issue #15). */
   'vault:bulk': { request: BulkRequest; response: BulkResult };
@@ -506,6 +514,7 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'vault:edit',
   'vault:save',
   'vault:organize',
+  'vault:set-collections',
   'vault:trash-item',
   'vault:bulk',
   'vault:restore',

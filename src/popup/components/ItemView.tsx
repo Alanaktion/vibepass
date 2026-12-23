@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Folder as FolderIcon,
+  Library,
   Maximize2,
   Pencil,
   RotateCcw,
@@ -12,11 +13,11 @@ import {
   Trash2,
   X,
 } from 'lucide-preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
 import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
-import type { CipherDetail, DetailField, FolderSummary } from '../../vault/types';
+import type { CipherDetail, DetailField, FolderSummary, SaveTarget } from '../../vault/types';
 import { fillItem, openFullView, pw, signIn } from '../actions';
 import { isFullView } from '../surface';
 import { usePopup, type PopupContext } from '../context';
@@ -29,6 +30,7 @@ import {
   withReprompt,
   type RepromptAnswer,
 } from '../lib';
+import { CollectionsDialog } from './CollectionPicker';
 import { ItemIcon } from './Dialogs';
 import { IconButton } from './IconButton';
 
@@ -51,7 +53,14 @@ export function ItemView({ id, onBack, onEdit, onOpen, embedded = false }: Props
   const ctx = usePopup();
   const [item, setItem] = useState<CipherDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Collections switched in the open picker (null: closed). Kept here because the item's
+  // details are taken down and loaded again on every sync.
+  const [picking, setPicking] = useState<string[] | null>(null);
   const writable = Boolean(ctx.settings?.allowEdits && item?.canEdit && !item.deletedDate);
+
+  useEffect(() => {
+    setPicking(null);
+  }, [id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,7 +170,9 @@ export function ItemView({ id, onBack, onEdit, onOpen, embedded = false }: Props
       {!item && !error && <p class="muted" aria-busy="true" />}
       {item?.deletedDate && <TrashBanner item={item} ctx={ctx} onGone={onBack} />}
       {item && <Detail item={item} ctx={ctx} onOpen={onOpen} />}
-      {item && writable && <Organize item={item} ctx={ctx} onTrashed={onBack} />}
+      {item && writable && (
+        <Organize item={item} ctx={ctx} picking={picking} onPicking={setPicking} onGone={onBack} />
+      )}
     </main>
   );
 }
@@ -180,23 +191,42 @@ async function organize(
   }
 }
 
-/** Folder and trash, under the item's fields. */
+/** Favorite, folder, collections, and trash, under the item's fields. */
 function Organize({
   item,
   ctx,
-  onTrashed,
+  picking,
+  onPicking,
+  onGone,
 }: {
   item: CipherDetail;
   ctx: PopupContext;
-  onTrashed: () => void;
+  /** The collections picker's changes so far; null while it is closed. */
+  picking: string[] | null;
+  onPicking: (toggled: string[] | null) => void;
+  onGone: () => void;
 }) {
   const [folders, setFolders] = useState<FolderSummary[]>([]);
   useEffect(() => {
     sendMessage('vault:folders').then(setFolders, () => undefined);
   }, [ctx.status.version]);
 
-  return (
-    <footer class="row bottombar organize">
+  // The item's organization, when it has collections this user can change.
+  const [target, setTarget] = useState<SaveTarget | null>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const { organizationId } = item;
+  useEffect(() => {
+    if (!organizationId) return;
+    sendMessage('vault:save-targets').then(
+      ({ targets }) => {
+        setTarget(targets.find((t) => t.id === organizationId) ?? null);
+      },
+      () => undefined,
+    );
+  }, [organizationId, ctx.status.version]);
+
+  const footer = (
+    <footer class="row bottombar organize" ref={footerRef}>
       <IconButton
         icon={Star}
         label={item.favorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -225,6 +255,16 @@ function Organize({
           ))}
         </select>
       </label>
+      {target && (
+        <IconButton
+          icon={Library}
+          label="Change collections"
+          aria-haspopup="dialog"
+          onClick={() => {
+            onPicking([]);
+          }}
+        />
+      )}
       <IconButton
         icon={Trash2}
         label="Move to trash"
@@ -239,7 +279,7 @@ function Organize({
               try {
                 await sendMessage('vault:trash-item', { id: item.id });
                 ctx.toast('Moved to trash');
-                onTrashed();
+                onGone();
               } catch (error) {
                 ctx.toast(errorMessage(error, 'Could not delete'));
               }
@@ -247,6 +287,30 @@ function Organize({
         }}
       />
     </footer>
+  );
+  return (
+    <>
+      {footer}
+      {target && picking !== null && (
+        <CollectionsDialog
+          item={item}
+          target={target}
+          toggled={picking}
+          onToggle={onPicking}
+          onClose={() => {
+            onPicking(null);
+            footerRef.current
+              ?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+              ?.focus();
+          }}
+          onSaved={(visible) => {
+            onPicking(null);
+            ctx.toast(visible ? 'Collections changed' : 'Moved to collections you can’t see');
+            if (!visible) onGone();
+          }}
+        />
+      )}
+    </>
   );
 }
 
