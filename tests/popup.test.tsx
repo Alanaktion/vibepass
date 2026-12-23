@@ -898,7 +898,15 @@ describe('popup', () => {
       // Escape closes the dialog, not the item.
       fireEvent.keyDown(screen.getByLabelText('Engineering'), { key: 'Escape' });
       expect(screen.queryByRole('dialog')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Change collections' }));
+      const opener = screen.getByRole('button', { name: 'Change collections' });
+      expect(document.activeElement).toBe(opener);
+      fireEvent.click(opener);
+      // Tab stays in the dialog. Save is off until something changes, so Cancel is last.
+      const first = screen.getByLabelText('Engineering');
+      fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+      fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+      expect(document.activeElement).toBe(first);
       fireEvent.click(screen.getByLabelText('Engineering'));
       fireEvent.click(screen.getByLabelText('Operations'));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -931,6 +939,46 @@ describe('popup', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       expect(await screen.findByText('Moved to collections you can’t see')).toBeTruthy();
       expect(await screen.findByLabelText('Search vault')).toBeTruthy();
+    });
+
+    it('keeps the picker’s choices through a sync, on top of what the sync brought', async () => {
+      let version = 1;
+      let collectionIds = ['c-eng'];
+      const calls = writeBackend({
+        'vault:status': () => ({ ok: true, data: { ...base, version } }),
+        'vault:item': () => ({ ok: true, data: { ...orgDetail, collectionIds } }),
+        'vault:save-targets': saveTargets,
+        'vault:set-collections': () => ({ ok: true, data: { visible: true } }),
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByText('Example Login'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Change collections' }));
+      fireEvent.click(screen.getByLabelText('Operations'));
+      // Someone else added it to Finance meanwhile.
+      version = 2;
+      collectionIds = ['c-eng', 'c-ro'];
+      const loads = () => calls.filter((c) => c.type === 'vault:item').length;
+      const before = loads();
+      const listener = vi.mocked(browser.runtime.onMessage.addListener).mock.calls.at(-1)![0] as (
+        message: unknown,
+      ) => void;
+      listener({
+        source: 'vibepass',
+        type: 'event:status',
+        payload: { ...base, version },
+      });
+      await waitFor(() => {
+        expect(loads()).toBeGreaterThan(before);
+      });
+      expect((await screen.findByLabelText<HTMLInputElement>('Finance')).checked).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Operations').checked).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(calls.find((c) => c.type === 'vault:set-collections')?.payload).toEqual({
+          id: 'a',
+          collectionIds: ['c-eng', 'c-ro', 'c-ops'],
+        });
+      });
     });
 
     it('offers no collections picker on a personal item', async () => {

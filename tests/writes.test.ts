@@ -391,6 +391,19 @@ describe('changing an item’s collections (issue #5)', () => {
     });
   });
 
+  it('keeps a favorite set in another window while the change was on its way', async () => {
+    const { service, server, cached } = await setupCollections();
+    const real = server.fetch;
+    server.fetch = async (url, init) => {
+      if (url.endsWith('collections_v2')) {
+        await service.organize(ORG_CIPHER_ID, { favorite: true });
+      }
+      return real(url, init);
+    };
+    await service.setCollections(ORG_CIPHER_ID, [COLLECTION_ID]);
+    expect(cached()).toMatchObject({ favorite: true, collectionIds: [COLLECTION_ID] });
+  });
+
   it('drops an item that is only in collections the user can’t see', async () => {
     const { service, server, vault, cached } = await setupCollections({}, [
       WRITABLE_COLLECTION_ID,

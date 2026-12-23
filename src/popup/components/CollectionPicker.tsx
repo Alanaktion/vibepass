@@ -46,21 +46,29 @@ export function CollectionChecks({
 export function CollectionsDialog({
   item,
   target,
+  toggled,
+  onToggle,
   onClose,
   onSaved,
 }: {
   item: CipherDetail;
   target: SaveTarget;
+  /**
+   * The collections the user has switched on or off. Kept by the item view and applied to the
+   * item as it is now, so a sync while the dialog is open loses nothing on either side.
+   */
+  toggled: string[];
+  onToggle: (collectionIds: string[]) => void;
   onClose: () => void;
   /** `visible` is false when the item is now only in collections the user can't see. */
   onSaved: (visible: boolean) => void;
 }) {
-  const [selected, setSelected] = useState(item.collectionIds);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const changed =
-    selected.length !== item.collectionIds.length ||
-    selected.some((id) => !item.collectionIds.includes(id));
+  const selected = [
+    ...item.collectionIds.filter((id) => !toggled.includes(id)),
+    ...toggled.filter((id) => !item.collectionIds.includes(id)),
+  ];
 
   async function save() {
     if (selected.length === 0) {
@@ -95,6 +103,10 @@ export function CollectionsDialog({
           }
         }}
         onKeyDown={(e) => {
+          if (e.key === 'Tab') {
+            keepFocusInside(e, e.currentTarget);
+            return;
+          }
           if (e.key !== 'Escape') return;
           e.preventDefault();
           e.stopPropagation();
@@ -115,7 +127,10 @@ export function CollectionsDialog({
               saved={item.collectionIds}
               selected={selected}
               onChange={(ids) => {
-                setSelected(ids);
+                onToggle([
+                  ...item.collectionIds.filter((id) => !ids.includes(id)),
+                  ...ids.filter((id) => !item.collectionIds.includes(id)),
+                ]);
                 setError(null);
               }}
             />
@@ -129,7 +144,7 @@ export function CollectionsDialog({
             <button type="button" disabled={busy} onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" class="primary" disabled={busy || !changed}>
+            <button type="submit" class="primary" disabled={busy || toggled.length === 0}>
               Save
             </button>
           </div>
@@ -137,4 +152,16 @@ export function CollectionsDialog({
       </div>
     </div>
   );
+}
+
+/** Tab past the last control in a dialog goes to the first one, and the other way round. */
+function keepFocusInside(e: KeyboardEvent, dialog: HTMLElement) {
+  const controls = dialog.querySelectorAll<HTMLElement>(
+    'input:not(:disabled), button:not(:disabled)',
+  );
+  const edge = e.shiftKey ? controls[0] : controls[controls.length - 1];
+  const next = e.shiftKey ? controls[controls.length - 1] : controls[0];
+  if (document.activeElement !== edge) return;
+  e.preventDefault();
+  next?.focus();
 }

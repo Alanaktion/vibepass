@@ -2052,7 +2052,9 @@ export class VaultService {
     }
     if (answer.cipher?.collectionIds?.length === 0) {
       // Vaultwarden's answer for an item the user can no longer see, but it could also be a
-      // server that doesn't fill the list in. A sync tells which.
+      // server that doesn't fill the list in. A sync tells which, but not one that was already
+      // running, since it may have read the vault before this change.
+      await this.syncing?.catch(() => undefined);
       await this.runSync(true);
       return { visible: this.vault.summary(id) !== null };
     }
@@ -2068,12 +2070,14 @@ export class VaultService {
       return { visible };
     }
     // The folder and favorite are the user's own and can't change here, so an answer that
-    // leaves them empty doesn't clear them.
+    // leaves them empty doesn't clear them. They come from the copy we have now, which another
+    // window may have changed while we waited.
+    const current = this.vault.raw(id) ?? raw;
     await this.applyCipher(account, {
-      ...raw,
+      ...current,
       ...answer.cipher,
-      folderId: raw.folderId,
-      favorite: raw.favorite,
+      folderId: current.folderId,
+      favorite: current.favorite,
       collectionIds: saved,
     });
     return { visible };
