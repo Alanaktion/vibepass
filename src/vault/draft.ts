@@ -5,11 +5,16 @@ import {
   type IdentityDraft,
   type IdentityFieldName,
   type ItemDraft,
+  type SshKeyDraft,
 } from './types';
 
-/** The item types the editor can create. SSH keys are edited elsewhere (not yet). */
+/** The item types the editor can create. */
 export type NewItemType =
-  CipherType.Login | CipherType.SecureNote | CipherType.Card | CipherType.Identity;
+  | CipherType.Login
+  | CipherType.SecureNote
+  | CipherType.Card
+  | CipherType.Identity
+  | CipherType.SshKey;
 
 /** Every identity field, in the order the editor and item view show them. */
 export const IDENTITY_FIELDS: readonly IdentityFieldName[] = [
@@ -41,6 +46,11 @@ export function emptyIdentity(): IdentityDraft {
   return Object.fromEntries(IDENTITY_FIELDS.map((f) => [f, ''])) as IdentityDraft;
 }
 
+/** No key yet: the item can't be saved until one is generated or imported. */
+export function emptySshKey(): SshKeyDraft {
+  return { publicKey: '', keyFingerprint: '', pending: null };
+}
+
 /** An empty draft for a new item. */
 export function newDraft(type: NewItemType): ItemDraft {
   return {
@@ -53,6 +63,7 @@ export function newDraft(type: NewItemType): ItemDraft {
     login: type === CipherType.Login ? { username: '', password: '', totp: '', uris: [] } : null,
     card: type === CipherType.Card ? emptyCard() : null,
     identity: type === CipherType.Identity ? emptyIdentity() : null,
+    sshKey: type === CipherType.SshKey ? emptySshKey() : null,
     fields: [],
   };
 }

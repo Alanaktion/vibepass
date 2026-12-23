@@ -348,6 +348,8 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     }),
     'generator:history': () => service.generatorHistory(),
     'generator:clear-history': () => service.clearGeneratorHistory().then(() => undefined),
+    'ssh:generate': ({ algorithm }) => service.generateSshKey(algorithm),
+    'ssh:import': ({ privateKey, passphrase }) => service.importSshKey(privateKey, passphrase),
 
     'clipboard:copied': () =>
       need(ctx.clipboard, 'Clipboard')

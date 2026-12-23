@@ -117,6 +117,7 @@ function backend(overrides: Partial<Record<MessageType, Responder>> = {}) {
           login: { username: '', password: '', totp: '', uris: [] },
           card: null,
           identity: null,
+          sshKey: null,
           fields: [],
         },
       },

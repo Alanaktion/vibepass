@@ -69,6 +69,7 @@ src/
     passkeys.ts  Passkey sign-in and save: origin checks, picking, signing
     sign-in-chain.ts "Sign in with" chains: open the site, click the provider, fill its login
     reprompt.ts  Master password re-prompt, asked once per open popup
+    ssh-keys.ts  New SSH keys waiting for the editor to save them
     autolock.ts  Idle and system-lock auto-lock
     clipboard.ts Clears copied secrets after the timeout
     live-sync.ts Notifications hub (SignalR over WebSocket): pushes trigger a sync; polling stays
@@ -166,6 +167,8 @@ These are not style preferences. A change that breaks one is a bug.
   need the master password again, once per open popup: the worker keeps the grant in memory for
   that popup's port only (`src/background/reprompt.ts`) and drops it on close or lock; in a
   full-view tab the grant also ends after 5 minutes. Content scripts can never hold one.
+- SSH keys: the editor gets the public key and fingerprint only. A generated or imported private
+  key waits in worker memory until saved or the vault locks (`src/background/ssh-keys.ts`).
 - Full view ([ADR 0009](docs/adr/0009-full-view.md)): the popup's page in a tab. It has no
   current-site context and never fills; the worker refuses a fill aimed at the sender's own tab.
 - `no-console` is an error in `src/`. Use `log` from `src/shared/log.ts` with short static

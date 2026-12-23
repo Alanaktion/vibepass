@@ -22,6 +22,7 @@ import { trackUnsaved } from '../unsaved';
 import { errorMessage, hasMod, modLabel, withReprompt } from '../lib';
 import { CardFields, IdentityFields, SecretInput } from './DetailsEditor';
 import { IconButton } from './IconButton';
+import { SshKeyFields } from './SshKeyFields';
 import { isProviderField, prepareProviderFields, SignInWithEditor } from './SignInWithEditor';
 
 interface Props {
@@ -55,6 +56,7 @@ const NEW_TITLE: Record<NewItemType, string> = {
   [CipherType.SecureNote]: 'New note',
   [CipherType.Card]: 'New card',
   [CipherType.Identity]: 'New identity',
+  [CipherType.SshKey]: 'New SSH key',
 };
 
 /** Check a draft and tidy it for saving. Returns an error message instead when it can't save. */
@@ -102,6 +104,8 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   const [saving, setSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const dirtyRef = useRef(false);
+  /** An SSH key is being generated or imported, and isn't part of the draft yet. */
+  const sshUnfinishedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   // The full view asks before leaving or closing the tab with unsaved changes (issue #15).
@@ -203,6 +207,14 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
 
   async function save() {
     if (!draft || saving) return;
+    if (sshUnfinishedRef.current) {
+      setError('The new SSH key isn’t ready yet. Finish or cancel it, then save.');
+      return;
+    }
+    if (id === null && draft.sshKey && !draft.sshKey.pending) {
+      setError('Generate or import a key first');
+      return;
+    }
     const ready = prepare(draft);
     if (typeof ready === 'string') {
       setError(ready);
@@ -426,6 +438,20 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
           )}
           {draft.card && <CardFields card={draft.card} onChange={changeCard} />}
           {draft.identity && <IdentityFields identity={draft.identity} onChange={changeIdentity} />}
+          {draft.sshKey && (
+            <SshKeyFields
+              sshKey={draft.sshKey}
+              existing={id !== null}
+              restricted={restricted}
+              onChange={(sshKey) => {
+                change((d) => ({ ...d, sshKey }));
+              }}
+              onUnfinished={(unfinished) => {
+                if (unfinished) dirtyRef.current = true;
+                sshUnfinishedRef.current = unfinished;
+              }}
+            />
+          )}
           <label>
             Notes
             <textarea

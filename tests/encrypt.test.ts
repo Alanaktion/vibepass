@@ -20,11 +20,13 @@ import {
   KdfType,
   decryptUserKeyWithPassword,
   encryptString,
+  generateSshKey,
   makeCipherKey,
   sdk,
   toBase64,
   unwrapKey,
   wrapKey,
+  type SshKeyPair,
   type SymmetricKey,
 } from '../src/crypto';
 import { decryptCipher } from '../src/vault/decrypt';
@@ -124,6 +126,13 @@ const officialDecrypt = (client: PasswordManagerClient, cipher: CipherResponse) 
     .vault()
     .ciphers()
     .decrypt(cipher as unknown as Cipher);
+
+/** The same key in the SDK's view, which calls the fingerprint by a shorter name. */
+const officialSshKey = (pair: SshKeyPair) => ({
+  privateKey: pair.privateKey,
+  publicKey: pair.publicKey,
+  fingerprint: pair.keyFingerprint,
+});
 
 function passkeyInput(): NewPasskeyInput {
   return {
@@ -451,12 +460,63 @@ describe.each(Object.entries(officialVaults))('round trips (%s)', (_name, fixtur
     expect(after.identity?.email ?? null).toBeNull();
   });
 
+  it('a new SSH key reads back the same in the official client', async () => {
+    const pair = await generateSshKey('ed25519');
+    const draft: ItemDraft = { ...newDraft(CipherType.SshKey), name: 'Server', notes: 'prod' };
+    const request = await encryptDraft(draft, null, null, context(), { sshKey: pair });
+    for (const value of Object.values(request.sshKey as Record<string, string>)) {
+      expect(value).toMatch(/^2\./);
+    }
+    const view = await officialDecrypt(official, asStored(request, NEW_ID));
+    expect(view.type).toBe(CipherType.SshKey);
+    expect(view.notes).toBe('prod');
+    expect(view.sshKey).toEqual(officialSshKey(pair));
+    expect(view.login).toBeUndefined();
+    const ours = await decryptCipher(asStored(request, NEW_ID), userKey);
+    expect(ours.sshKey).toEqual(pair);
+    expect(toDraft(ours)).toEqual({
+      ...draft,
+      sshKey: { publicKey: pair.publicKey, keyFingerprint: pair.keyFingerprint, pending: null },
+    });
+  });
+
+  it('edits an SSH key the official client wrote, keeping fields it does not know', async () => {
+    const base = fixture.sync.ciphers.find((c) => c.type === CipherType.Login)!;
+    const pair = await generateSshKey('ed25519');
+    const view: CipherView = await officialDecrypt(official, base);
+    view.type = asSdk(CipherType.SshKey);
+    delete view.login;
+    view.sshKey = officialSshKey(pair);
+    const { cipher } = await official.vault().ciphers().encrypt(view);
+    const item = structuredClone(cipher) as unknown as CipherResponse;
+    // The official clients rename the SDK's `fingerprint` when they send it to the server.
+    const { fingerprint, ...rest } = cipher.sshKey!;
+    item.sshKey = { ...rest, keyFingerprint: fingerprint! } as NonNullable<
+      CipherResponse['sshKey']
+    >;
+    (item.sshKey as unknown as Record<string, unknown>).futureSshField = 'keep';
+    const previous = await decryptCipher(item, userKey);
+    expect(previous.sshKey).toEqual(pair);
+
+    // Renaming it sends the key back exactly as it came.
+    const draft = { ...toDraft(previous), name: 'Renamed' };
+    const renamed = await encryptDraft(draft, item, previous, context());
+    expect(renamed.sshKey).toEqual(item.sshKey);
+
+    const next = await generateSshKey('ed25519');
+    const request = await encryptDraft(draft, item, previous, context(), { sshKey: next });
+    expect((request.sshKey as Record<string, unknown>).futureSshField).toBe('keep');
+    const after = await officialDecrypt(official, asStored(request, item.id));
+    expect(after.name).toBe('Renamed');
+    expect(after.sshKey).toEqual(officialSshKey(next));
+  });
+
   it('a passkey Vibepass saves reads back the same in the official client', async () => {
     const { passkey } = await createPasskey(passkeyInput());
     const base = structuredClone(fixture.sync.ciphers.find((c) => c.type === CipherType.Login)!);
     const previous = await decryptCipher(base, userKey);
     const request = await encryptDraft(toDraft(previous), base, previous, context(), {
-      add: passkey,
+      passkey: { add: passkey },
     });
     const stored = asStored(request, base.id);
     const view = await officialDecrypt(official, stored);
@@ -484,7 +544,7 @@ describe.each(Object.entries(officialVaults))('round trips (%s)', (_name, fixtur
     const withPasskey = await decryptCipher(stored, userKey);
     expect(withPasskey.login?.passkeys).toEqual([passkey]);
     const bumped = await encryptDraft(toDraft(withPasskey), stored, withPasskey, context(), {
-      counter: { credentialId: passkey.credentialId, value: 7 },
+      passkey: { counter: { credentialId: passkey.credentialId, value: 7 } },
     });
     const after = await officialDecrypt(official, asStored(bumped, base.id));
     expect(after.login?.fido2Credentials?.[0]).toMatchObject({ ...theirs, counter: '7' });
@@ -649,7 +709,7 @@ describe('moving a personal item into an organization', () => {
           userId,
           now: NOW,
         },
-        { add: passkey.passkey },
+        { passkey: { add: passkey.passkey } },
       ),
       NEW_ID,
     );

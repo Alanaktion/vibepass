@@ -19,6 +19,8 @@ export function SecretInput(props: {
   placeholder?: string;
   autocomplete: string;
   inputMode?: 'numeric' | 'text';
+  /** Enter does this instead of saving the item. */
+  onEnter?: () => void;
 }) {
   const common = {
     id: props.id,
@@ -31,6 +33,11 @@ export function SecretInput(props: {
     spellcheck: false,
     onInput: (e: Event) => {
       props.onValue((e.currentTarget as HTMLInputElement).value);
+    },
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !props.onEnter) return;
+      e.preventDefault();
+      props.onEnter();
     },
   };
   return props.shown ? <input type="text" {...common} /> : <input type="password" {...common} />;

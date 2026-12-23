@@ -24,6 +24,8 @@ import type {
   ScopeView,
   SearchHit,
   ListSort,
+  SshKeyAlgorithm,
+  SshKeyDraft,
   TrashItem,
 } from '../vault/types';
 import type { ErrorCode } from './errors';
@@ -384,6 +386,9 @@ export interface MessageMap {
   };
   'generator:history': { request: undefined; response: PasswordHistoryEntry[] };
   'generator:clear-history': { request: undefined; response: undefined };
+  /** New SSH key pairs. Only the public half comes back; the private key waits in the worker. */
+  'ssh:generate': { request: { algorithm: SshKeyAlgorithm }; response: SshKeyDraft };
+  'ssh:import': { request: { privateKey: string; passphrase?: string }; response: SshKeyDraft };
   'autofill:fill': {
     request: {
       tabId: number;
@@ -523,6 +528,8 @@ const MESSAGE_TYPES: readonly MessageType[] = [
   'generator:generate',
   'generator:history',
   'generator:clear-history',
+  'ssh:generate',
+  'ssh:import',
   'autofill:fill',
   'autofill:page-ready',
   'autofill:frame-ready',

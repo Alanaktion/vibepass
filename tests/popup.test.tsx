@@ -631,6 +631,7 @@ describe('popup', () => {
         },
         card: null,
         identity: null,
+        sshKey: null,
         fields: [],
       },
     };
@@ -951,6 +952,97 @@ describe('popup', () => {
             },
           },
         });
+      });
+    });
+
+    describe('SSH keys', () => {
+      const NEW_KEY = {
+        publicKey: 'ssh-ed25519 AAAANEW',
+        keyFingerprint: 'SHA256:new',
+        pending: 'handle-1',
+      };
+      const PASTED =
+        '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n';
+
+      async function openNew() {
+        render(<App />);
+        fireEvent.click(await screen.findByRole('button', { name: 'New item' }));
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'SSH key' }));
+        fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'Server' } });
+      }
+
+      it('generates a key, and won’t save without one', async () => {
+        const calls = writeBackend({ 'ssh:generate': () => ({ ok: true, data: NEW_KEY }) });
+        await openNew();
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        expect(await screen.findByText('Generate or import a key first')).toBeTruthy();
+        expect(calls.some((c) => c.type === 'vault:save')).toBe(false);
+        fireEvent.change(screen.getByLabelText('Key type'), { target: { value: 'rsa4096' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+        expect(await screen.findByText('SHA256:new')).toBeTruthy();
+        expect(calls.find((c) => c.type === 'ssh:generate')?.payload).toEqual({
+          algorithm: 'rsa4096',
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => {
+          expect(calls.find((c) => c.type === 'vault:save')?.payload).toMatchObject({
+            id: null,
+            draft: { type: CipherType.SshKey, name: 'Server', sshKey: NEW_KEY },
+          });
+        });
+      });
+
+      it('imports a pasted key, asking for its passphrase when it has one', async () => {
+        const calls = writeBackend({
+          'ssh:import': (payload) =>
+            (payload as { passphrase?: string }).passphrase === 'pass'
+              ? { ok: true, data: NEW_KEY }
+              : { ok: false, error: 'This key has a passphrase.', code: 'ssh-passphrase' },
+        });
+        await openNew();
+        fireEvent.click(screen.getByRole('button', { name: 'Import a private key' }));
+        // Pasting a whole key imports it right away.
+        fireEvent.input(screen.getByLabelText('Private key'), { target: { value: PASTED } });
+        const passphrase = await screen.findByLabelText<HTMLInputElement>('Passphrase');
+        expect(passphrase.type).toBe('password');
+        // Saving now would leave the pasted key out.
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        expect(await screen.findByText(/SSH key isn’t ready/)).toBeTruthy();
+        fireEvent.input(passphrase, { target: { value: 'pass' } });
+        fireEvent.keyDown(passphrase, { key: 'Enter' });
+        expect(await screen.findByText('SHA256:new')).toBeTruthy();
+        expect(calls.filter((c) => c.type === 'ssh:import').at(-1)?.payload).toEqual({
+          privateKey: PASTED,
+          passphrase: 'pass',
+        });
+        expect(screen.queryByLabelText('Private key')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => {
+          expect(calls.some((c) => c.type === 'vault:save')).toBe(true);
+        });
+      });
+
+      it('replaces a saved key only after asking for it', async () => {
+        const saved = { publicKey: 'ssh-rsa OLD', keyFingerprint: 'SHA256:old', pending: null };
+        writeBackend({
+          'ssh:generate': () => ({ ok: true, data: NEW_KEY }),
+          'vault:edit': () => ({
+            ok: true,
+            data: {
+              ...structuredClone(editable),
+              draft: { ...editable.draft, type: CipherType.SshKey, login: null, sshKey: saved },
+            },
+          }),
+        });
+        render(<App />);
+        fireEvent.click(await screen.findByText('Example Login'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(await screen.findByText('SHA256:old')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Replace key' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+        expect(await screen.findByText('SHA256:new')).toBeTruthy();
+        expect(screen.getByText(/old key can’t be brought back/)).toBeTruthy();
       });
     });
 

@@ -26,6 +26,8 @@ export type ErrorCode =
   | 'locked'
   /** The item changed on the server since the last sync; saving would overwrite that. */
   | 'conflict'
+  /** The SSH key being imported needs its passphrase, or the one given is wrong. */
+  | 'ssh-passphrase'
   /** Editing is turned off in settings. */
   | 'writes-off';
 

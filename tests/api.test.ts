@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient, CLIENT_VERSION, TwoFactorRequiredError, normalizeBaseUrl } from '../src/api';
-import pkg from '../package.json';
 import { KdfType } from '../src/crypto';
 
 describe('normalizeBaseUrl', () => {
@@ -75,7 +74,8 @@ describe('ApiClient', () => {
     expect((requests[0]!.init!.headers as Record<string, string>)['Bitwarden-Client-Version']).toBe(
       CLIENT_VERSION,
     );
-    expect(CLIENT_VERSION).toBe(pkg.version);
+    // Servers leave SSH keys out of the sync for anything older.
+    expect(CLIENT_VERSION).toBe('2024.12.0');
     expect(requests[0]!.init!.redirect).toBe('error');
     expect(Object.fromEntries(form)).toEqual({
       grant_type: 'password',
