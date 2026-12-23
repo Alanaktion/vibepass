@@ -400,7 +400,10 @@ Prioritized from beta feedback. Candidates from the spec:
   (`src/shared/attachment-port.ts`), since extension messages stop at 64 MB, and Chrome uploads
   from the offscreen document to report progress. Checked by `tests/attachments.test.ts` (with
   the SDK as the oracle) and `write-check.mjs` (30 of 30 on Vaultwarden, including a 70 MB
-  file). Not yet: self-hosted Bitwarden and Firefox live, and servers that keep attachments in
+  file). A 499 MB file went up and down on Vaultwarden 1.37.5, with the extension's process
+  peaking near 3.2 GB, because the SDK encrypts a file in one piece. If the browser kills the
+  worker mid-upload, the reserved attachment stays on the item, without its file, until it is
+  deleted. Not yet: self-hosted Bitwarden and Firefox live, and servers that keep attachments in
   Azure storage.
 - "Sign in with" provider logins (issue #11), **built 2026-12-03** ([ADR
   0007](adr/0007-sign-in-with-providers.md)): a `Sign in with` custom field per provider, editor

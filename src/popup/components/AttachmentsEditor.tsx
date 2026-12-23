@@ -5,10 +5,10 @@ import type { AttachmentChange } from '../../shared/messages';
 import { sendMessage } from '../../shared/messaging';
 import { UploadStoppedError } from '../../shared/upload';
 import type { AttachmentSummary } from '../../vault/types';
-import { openFullView } from '../actions';
+import { openFullView, pw } from '../actions';
 import { uploadAttachment, type UploadProgress } from '../attachments';
 import { usePopup } from '../context';
-import { errorMessage } from '../lib';
+import { errorMessage, withReprompt } from '../lib';
 import { isFullView } from '../surface';
 import { IconButton } from './IconButton';
 
@@ -78,7 +78,16 @@ export function AttachmentsEditor({
     show({ phase: 'reading', loaded: 0, total: file.size });
     onBusy(true);
     try {
-      onChange(await uploadAttachment({ id: itemId, revisionDate }, file, show, controller.signal));
+      const change = await withReprompt(ctx.askPassword, (answer) =>
+        uploadAttachment(
+          { id: itemId, revisionDate, ...pw(answer) },
+          file,
+          show,
+          controller.signal,
+        ),
+      );
+      if (!change) return;
+      onChange(change);
       ctx.toast('File added');
     } catch (e) {
       if (!(e instanceof UploadStoppedError)) setError(errorMessage(e, 'Could not add the file'));
@@ -99,13 +108,16 @@ export function AttachmentsEditor({
     setDeleting(true);
     onBusy(true);
     try {
-      onChange(
-        await sendMessage('vault:delete-attachment', {
+      const change = await withReprompt(ctx.askPassword, (answer) =>
+        sendMessage('vault:delete-attachment', {
           id: itemId,
           attachmentId: file.id,
           ...(revisionDate === undefined ? {} : { revisionDate }),
+          ...pw(answer),
         }),
       );
+      if (!change) return;
+      onChange(change);
       ctx.toast('File deleted');
     } catch (e) {
       setError(errorMessage(e, 'Could not delete the file'));

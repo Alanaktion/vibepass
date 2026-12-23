@@ -77,18 +77,19 @@ function transfer<T extends AttachmentChange | { fileName: string }>(
 
 /** Add a file to an item. The worker asks for the file piece by piece, then encrypts it. */
 export function uploadAttachment(
-  request: { id: string; revisionDate: string | undefined },
+  request: { id: string; revisionDate: string | undefined } & RepromptFields,
   file: File,
   onProgress: (progress: UploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<AttachmentChange> {
-  const { id, revisionDate } = request;
+  const { id, revisionDate, ...auth } = request;
   return transfer<AttachmentChange>(
     {
       type: 'add',
       id,
       fileName: file.name,
       size: file.size,
+      ...auth,
       ...(revisionDate === undefined ? {} : { revisionDate }),
     },
     async (message, post) => {

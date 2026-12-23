@@ -358,7 +358,7 @@ export interface MessageMap {
   'vault:totp': { request: { id: string } & RepromptFields; response: TotpCode };
   /** Delete a file from an item. Adding and downloading use a port (attachment-port.ts). */
   'vault:delete-attachment': {
-    request: { id: string; attachmentId: string; revisionDate?: string };
+    request: { id: string; attachmentId: string; revisionDate?: string } & RepromptFields;
     response: AttachmentChange;
   };
   'vault:edit': { request: { id: string } & RepromptFields; response: EditableItem };

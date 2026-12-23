@@ -70,14 +70,17 @@ export function serveAttachment(
 
   const run = async (request: AttachmentPageMessage) => {
     if (request.type === 'add') {
-      const { id, fileName, size, revisionDate } = request;
+      const { type: _type, id, fileName, size, revisionDate, ...auth } = request;
       if (!Number.isSafeInteger(size) || size < 0) throw new Error('Could not read that file');
-      return service.addAttachment({ id, fileName, size, revisionDate }, () => read(size), {
-        signal,
-        onProgress: (loaded, total) => {
-          post({ type: 'progress', phase: 'uploading', loaded, total });
-        },
-      });
+      const onProgress = (loaded: number, total: number) => {
+        post({ type: 'progress', phase: 'uploading', loaded, total });
+      };
+      return service.addAttachment(
+        { id, fileName, size, revisionDate },
+        () => read(size),
+        { signal, onProgress },
+        auth,
+      );
     }
     if (request.type === 'download') {
       const { type: _type, id, attachmentId, ...auth } = request;

@@ -163,6 +163,62 @@ describe('attachments', () => {
     expect(server.writes).toEqual([]);
   });
 
+  it('asks for the master password on a re-prompt item, before reading or deleting', async () => {
+    const { server, service } = await setup();
+    stored(server).reprompt = 1;
+    await service.sync();
+    const read = vi.fn(() => Promise.resolve(encode('a')));
+    const request = { id, fileName: 'a.txt', size: 1 };
+    const masterPassword = fixture.password;
+    await expect(service.addAttachment(request, read)).rejects.toMatchObject({
+      code: 'reprompt-required',
+    });
+    await expect(
+      service.addAttachment(request, read, {}, { masterPassword: 'wrong' }),
+    ).rejects.toThrow('Incorrect master password');
+    expect(read).not.toHaveBeenCalled();
+    const { attachments } = await service.addAttachment(request, read, {}, { masterPassword });
+    const target = { id, attachmentId: attachments[0]!.id };
+    await expect(service.deleteAttachment(target)).rejects.toMatchObject({
+      code: 'reprompt-required',
+    });
+    expect(stored(server).attachments).toHaveLength(1);
+    expect((await service.deleteAttachment(target, { masterPassword })).attachments).toEqual([]);
+  });
+
+  it('reports success when only reading the item back fails', async () => {
+    const { server, service, add } = await setup();
+    const { revisionDate } = await service.editable(id);
+    server.detailsDown = true;
+    const added = await add('a.txt', 'abc', revisionDate);
+    expect(added).toMatchObject({ attachments: [{ fileName: 'a.txt' }], revisionDate });
+    const attachmentId = added.attachments[0]!.id;
+    expect(decode((await service.attachment(id, attachmentId)).bytes)).toBe('abc');
+    const deleted = await service.deleteAttachment({ id, attachmentId });
+    expect(deleted.attachments).toEqual([]);
+    // The follow-up sync brings the server's copy, so the item is not stuck on an old revision.
+    await vi.waitFor(async () => {
+      expect((await service.editable(id)).revisionDate).toBe(stored(server).revisionDate);
+    });
+    expect(server.writes.map((w) => w.method)).toEqual(['POST', 'POST', 'DELETE']);
+  });
+
+  it('refuses servers that store attachments elsewhere, and gives up the place', async () => {
+    const { server, add } = await setup();
+    server.fileUploadType = 1;
+    await expect(add('a.txt', 'a')).rejects.toThrow('stores attachments elsewhere');
+    expect(server.files.size).toBe(0);
+    expect(stored(server).attachments).toEqual([]);
+  });
+
+  it('takes an empty file, but not one without a name', async () => {
+    const { service, server, add } = await setup();
+    await expect(add('  ', 'a')).rejects.toThrow('has no name');
+    expect(server.writes).toEqual([]);
+    const { attachments } = await add('empty', '');
+    expect((await service.attachment(id, attachments[0]!.id)).bytes).toHaveLength(0);
+  });
+
   it('refuses an item the user can’t edit', async () => {
     const { server, service, add } = await setup();
     stored(server).edit = false;

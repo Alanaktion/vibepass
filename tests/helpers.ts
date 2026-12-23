@@ -46,6 +46,10 @@ export interface FakeServer {
   writes: { method: string; path: string; body: Record<string, unknown> | null }[];
   /** Encrypted attachment files the server holds, by attachment id. */
   files: Map<string, Blob>;
+  /** `fileUploadType` for new attachments: 0 direct, 1 Azure. */
+  fileUploadType: number;
+  /** Set to fail reading one item, as a network blip after a write would. */
+  detailsDown: boolean;
 }
 
 const json = (status: number, body: unknown) =>
@@ -68,6 +72,8 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
     forms: [],
     writes: [],
     files: new Map(),
+    fileUploadType: 0,
+    detailsDown: false,
     fetch: (url, init) => {
       const path = new URL(url).pathname;
       server.calls.push(path);
@@ -99,6 +105,7 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
       }
       const details = /^\/api\/ciphers\/([^/]+)\/details$/.exec(path);
       if (details) {
+        if (server.detailsDown) return Promise.reject(new TypeError('Failed to fetch'));
         const cipher = server.sync.ciphers.find((c) => c.id === details[1]);
         return Promise.resolve(cipher ? json(200, cipher) : json(404, { message: 'Not found' }));
       }
@@ -311,7 +318,11 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
         },
       ];
       cipher.revisionDate = now;
-      return json(200, { attachmentId: id, fileUploadType: 0, url: '/elsewhere' });
+      return json(200, {
+        attachmentId: id,
+        fileUploadType: server.fileUploadType,
+        url: '/elsewhere',
+      });
     }
     if (method === 'DELETE') {
       cipher.attachments = (cipher.attachments ?? []).filter((a) => a.id !== attachmentId);

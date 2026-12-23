@@ -57,7 +57,11 @@ export const xhrUpload: Uploader = (request, { onProgress, signal } = {}) =>
       reject(new UploadStoppedError());
     };
     xhr.onload = () => {
-      resolve({ status: xhr.status, body: xhr.responseText });
+      // XMLHttpRequest can't refuse redirects, but the file didn't reach the address we meant.
+      const redirected = xhr.responseURL !== '' && xhr.responseURL !== new URL(request.url).href;
+      resolve(
+        redirected ? { status: 0, body: '' } : { status: xhr.status, body: xhr.responseText },
+      );
     };
     xhr.onerror = () => {
       resolve({ status: 0, body: '' });

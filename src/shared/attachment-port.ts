@@ -18,7 +18,13 @@ export const ATTACHMENT_CHUNK_BYTES = 8 * 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 
 export type AttachmentTransfer =
-  | { type: 'add'; id: string; fileName: string; size: number; revisionDate?: string }
+  | ({
+      type: 'add';
+      id: string;
+      fileName: string;
+      size: number;
+      revisionDate?: string;
+    } & RepromptFields)
   | ({ type: 'download'; id: string; attachmentId: string } & RepromptFields);
 
 export type AttachmentPageMessage =

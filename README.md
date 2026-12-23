@@ -89,7 +89,8 @@ autofill, and a calm item view. Nothing to migrate.
   If the item changed on another device since you opened it, Vibepass asks before saving over
   it. Folders and the trash (restore, or delete for good) are in Settings, Vault.
 - **Attachments:** the editor lists an item's files. "Add file" encrypts a file and uploads it
-  with progress (500 MB at most; you can stop it), and the trash button deletes one for good,
+  with progress (500 MB at most; you can stop it, and the largest files need about 3 GB of free
+  memory while they upload), and the trash button deletes one for good,
   after a confirmation. Both happen right away, without saving the item. Browsers close the popup
   when a file picker opens, so from the popup "Add file" continues in the full view. On
   Bitwarden, adding files needs a premium account or an organization that allows it.

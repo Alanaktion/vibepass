@@ -21,6 +21,8 @@ browser.runtime.onMessage.addListener((message: unknown, sender: Runtime.Message
   );
 });
 
+// Only pages of this extension can open the channel (content scripts run on the site's origin),
+// so messages on it are trusted like the worker's own. The worker is the only sender of `start`.
 const uploads = new BroadcastChannel(UPLOAD_CHANNEL);
 const running = new Map<string, AbortController>();
 const reply = (message: UploadChannelMessage) => {

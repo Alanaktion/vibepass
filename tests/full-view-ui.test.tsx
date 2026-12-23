@@ -297,13 +297,15 @@ describe('full view', () => {
     };
 
     pick();
-    expect(port.postMessage).toHaveBeenCalledWith({
-      type: 'add',
-      id: 'a',
-      fileName: 'notes.txt',
-      size: 5,
-      revisionDate: 'r',
-    });
+    expect(port.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'add',
+        id: 'a',
+        fileName: 'notes.txt',
+        size: 5,
+        revisionDate: 'r',
+      }),
+    );
     worker({ type: 'pull', offset: 0, length: 5 });
     await waitFor(() => {
       expect(port.postMessage).toHaveBeenCalledWith({ type: 'chunk', base64: btoa('hello') });

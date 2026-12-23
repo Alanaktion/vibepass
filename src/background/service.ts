@@ -8,6 +8,7 @@ import {
 import {
   AUTH_REQUEST_AUTHENTICATE_AND_UNLOCK,
   TwoFactorProvider,
+  type AttachmentResponse,
   type CipherResponse,
   type DeviceInfo,
   type LoginChallenge,
@@ -2003,9 +2004,12 @@ export class VaultService {
 
   // --- Attachments ---------------------------------------------------------------------------
 
-  /** An item whose attachments the user may change, with its current server copy. */
-  private async attachmentTarget(id: string) {
-    const item = await this.decryptItem(id, null);
+  /**
+   * An item whose attachments the user may change, with its current server copy. Re-prompt items
+   * ask like the editor does; null only once this request has passed that check.
+   */
+  private async attachmentTarget(id: string, auth: RepromptAuth | null) {
+    const item = await this.decryptItem(id, auth);
     const raw = this.vault.raw(id);
     if (!raw) throw new Error('That item is no longer in your vault');
     if (!item.canEdit) throw new Error('You can’t edit this item');
@@ -2024,16 +2028,19 @@ export class VaultService {
     request: { id: string; fileName: string; size: number; revisionDate?: string | undefined },
     read: () => Promise<Uint8Array>,
     { onProgress, signal }: UploadHooks = {},
+    auth: RepromptAuth = {},
   ): Promise<AttachmentChange> {
     const { id } = request;
-    const { api, account, userKey } = await this.writer();
-    await this.attachmentTarget(id);
+    const { account, userKey } = await this.writer();
+    await this.attachmentTarget(id, auth);
     const fileName = request.fileName.trim();
     if (!fileName) throw new Error('That file has no name');
     if (request.size > MAX_ATTACHMENT_BYTES) throw new Error('Files can be at most 500 MB');
     const plain = await read();
     this.assertKey(userKey);
 
+    // Asked for after reading, which can take a while, so the upload starts with a live token.
+    const api = await this.authedApi(account, userKey);
     const { raw, place, encryptedName, data } = await this.reserveAttachment(
       api,
       userKey,
@@ -2060,7 +2067,16 @@ export class VaultService {
       }
       throw error;
     }
-    return this.attachmentsChanged(account, userKey, raw, request.revisionDate);
+    return this.attachmentsChanged(account, userKey, raw, request.revisionDate, [
+      ...(raw.attachments ?? []),
+      {
+        id: place.attachmentId,
+        fileName: encryptedName,
+        key: place.key,
+        size: data.size,
+        sizeName: null,
+      },
+    ]);
   }
 
   /**
@@ -2077,7 +2093,7 @@ export class VaultService {
     signal: AbortSignal | undefined,
   ) {
     for (let retried = false; ; retried = true) {
-      const { raw } = await this.attachmentTarget(id);
+      const { raw } = await this.attachmentTarget(id, null);
       const ownerKey = ownerKeyFor(raw, userKey, this.vault.orgKeys);
       if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
       const itemKey = await cipherKey(raw, ownerKey);
@@ -2093,7 +2109,12 @@ export class VaultService {
           lastKnownRevisionDate: raw.revisionDate,
           adminRequest: false,
         });
-        return { raw, place, encryptedName, data: new Blob([file.data]) };
+        return {
+          raw,
+          place: { ...place, key: file.key },
+          encryptedName,
+          data: new Blob([file.data]),
+        };
       } catch (error) {
         if (!(error instanceof ConflictError) || retried) throw error;
         await this.runSync(true);
@@ -2102,28 +2123,50 @@ export class VaultService {
   }
 
   /** Delete a file from an item, for good: attachments have no trash. */
-  async deleteAttachment(request: {
-    id: string;
-    attachmentId: string;
-    revisionDate?: string | undefined;
-  }): Promise<AttachmentChange> {
+  async deleteAttachment(
+    request: { id: string; attachmentId: string; revisionDate?: string | undefined },
+    auth: RepromptAuth = {},
+  ): Promise<AttachmentChange> {
     const { api, account, userKey } = await this.writer();
-    const { raw } = await this.attachmentTarget(request.id);
+    const { raw } = await this.attachmentTarget(request.id, auth);
     if (!raw.attachments?.some((a) => a.id === request.attachmentId)) {
       throw new Error('That attachment is no longer on this item');
     }
     await api.deleteAttachment(request.id, request.attachmentId);
-    return this.attachmentsChanged(account, userKey, raw, request.revisionDate);
+    return this.attachmentsChanged(
+      account,
+      userKey,
+      raw,
+      request.revisionDate,
+      (raw.attachments ?? []).filter((a) => a.id !== request.attachmentId),
+    );
   }
 
-  /** Show the server's copy after an attachment change, and tell the editor where it stands. */
+  /**
+   * Show the server's copy after an attachment change, and tell the editor where it stands.
+   *
+   * @param expected the attachments as they should be now. Shown when the server's copy can't be
+   *   fetched: the change itself worked, so it must not look like it failed (and be repeated).
+   */
   private async attachmentsChanged(
     account: Account,
     userKey: SymmetricKey,
     before: CipherResponse,
     editorRevision: string | undefined,
+    expected: AttachmentResponse[],
   ): Promise<AttachmentChange> {
-    const after = await this.refreshCipher(account, userKey, before.id);
+    let after: CipherResponse;
+    try {
+      after = await this.refreshCipher(account, userKey, before.id);
+    } catch (error) {
+      if (this.vault.key !== userKey) throw error;
+      log.warn('could not refresh an item after an attachment change');
+      // Keeps the old revision, so the next sync replaces it and a save before that asks.
+      const current = this.vault.raw(before.id) ?? before;
+      after = { ...current, attachments: expected };
+      await this.applyCipher(account, after);
+      void this.backgroundSync(true);
+    }
     // Every edit re-encrypts the name with a new IV, so the same name means the same content.
     const sameContent = before.revisionDate === editorRevision && before.name === after.name;
     const item = await this.decryptItem(before.id, null);
