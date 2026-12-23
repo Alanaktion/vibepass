@@ -1,5 +1,8 @@
 import { sdk, type SdkKdf } from './sdk';
 import { KdfType, type KdfConfig, type SymmetricKey } from './types';
+import { toBase64 } from '../shared/base64';
+
+export { toBase64, fromBase64 } from '../shared/base64';
 
 /** Bitwarden salts the master key with the account email, trimmed and lower-cased. */
 export function emailSalt(email: string): string {
@@ -75,17 +78,4 @@ export async function hkdfExpand(prk: Uint8Array, info: string): Promise<Uint8Ar
   message.set(infoBytes);
   message[infoBytes.length] = 1;
   return new Uint8Array(await globalThis.crypto.subtle.sign('HMAC', key, message));
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-export function fromBase64(value: string): Uint8Array {
-  const binary = atob(value);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
 }

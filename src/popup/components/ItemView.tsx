@@ -19,14 +19,15 @@ import { displayHost, toWebUrl } from '../../vault/uri';
 import type { TotpCode } from '../../vault/totp';
 import type { CipherDetail, DetailField, FolderSummary, SaveTarget } from '../../vault/types';
 import { fillItem, openFullView, pw, signIn } from '../actions';
+import { downloadAttachment } from '../attachments';
 import { isFullView } from '../surface';
 import { usePopup, type PopupContext } from '../context';
 import {
   canFillItem,
   copyText,
-  downloadBase64,
   errorMessage,
   iconUrl,
+  saveFile,
   withReprompt,
   type RepromptAnswer,
 } from '../lib';
@@ -517,9 +518,9 @@ async function download(ctx: PopupContext, id: string, attachmentId: string) {
   try {
     ctx.toast('Downloading…');
     const file = await withReprompt(ctx.askPassword, (masterPassword) =>
-      sendMessage('vault:attachment', { id, attachmentId, ...pw(masterPassword) }),
+      downloadAttachment({ id, attachmentId, ...pw(masterPassword) }),
     );
-    if (file) downloadBase64(file.fileName, file.base64);
+    if (file) saveFile(file.fileName, file.data);
   } catch (error) {
     ctx.toast(errorMessage(error, 'Download failed'));
   }

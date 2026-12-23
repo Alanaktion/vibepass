@@ -44,6 +44,12 @@ export interface FakeServer {
   forms: URLSearchParams[];
   /** Write requests (method, path, and JSON body), in order. */
   writes: { method: string; path: string; body: Record<string, unknown> | null }[];
+  /** Encrypted attachment files the server holds, by attachment id. */
+  files: Map<string, Blob>;
+  /** `fileUploadType` for new attachments: 0 direct, 1 Azure. */
+  fileUploadType: number;
+  /** Set to fail reading one item, as a network blip after a write would. */
+  detailsDown: boolean;
 }
 
 const json = (status: number, body: unknown) =>
@@ -65,6 +71,9 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
     routes: new Map(),
     forms: [],
     writes: [],
+    files: new Map(),
+    fileUploadType: 0,
+    detailsDown: false,
     fetch: (url, init) => {
       const path = new URL(url).pathname;
       server.calls.push(path);
@@ -93,6 +102,30 @@ export function fakeServer(fixture: OfficialVaultFixture): FakeServer {
       }
       if (method !== 'GET' && path.startsWith('/api/')) {
         return Promise.resolve(writeRoute(server, method, path, init?.body));
+      }
+      const details = /^\/api\/ciphers\/([^/]+)\/details$/.exec(path);
+      if (details) {
+        if (server.detailsDown) return Promise.reject(new TypeError('Failed to fetch'));
+        const cipher = server.sync.ciphers.find((c) => c.id === details[1]);
+        if (!cipher) return Promise.resolve(json(404, { message: 'Not found' }));
+        // Vaultwarden's answers for one item can leave out its read-only collections.
+        const collectionIds = cipher.collectionIds?.filter(
+          (id) => !server.sync.collections?.find((c) => c.id === id)?.readOnly,
+        );
+        return Promise.resolve(json(200, { ...cipher, collectionIds }));
+      }
+      const attachment = /^\/api\/ciphers\/([^/]+)\/attachment\/([^/]+)$/.exec(path);
+      if (attachment) {
+        const cipher = server.sync.ciphers.find((c) => c.id === attachment[1]);
+        const meta = cipher?.attachments?.find((a) => a.id === attachment[2]);
+        return Promise.resolve(
+          meta
+            ? json(200, { ...meta, url: `https://vault.example.com/files/${meta.id}` })
+            : json(404, { message: "Attachment doesn't exist" }),
+        );
+      }
+      if (path.startsWith('/files/')) {
+        return Promise.resolve(new Response(server.files.get(path.slice('/files/'.length))));
       }
       if (path === '/api/accounts/revision-date')
         return Promise.resolve(json(200, server.revision));
@@ -269,6 +302,42 @@ function writeRoute(server: FakeServer, method: string, path: string, raw: unkno
   const cipher = find(parts[2]);
   if (!cipher) return json(404, { message: "Cipher doesn't exist" });
   const action = parts[3];
+  if (action === 'attachment') {
+    const attachmentId = parts[4];
+    if (attachmentId === 'v2') {
+      if (body?.lastKnownRevisionDate !== cipher.revisionDate) {
+        return json(400, {
+          message:
+            'The client copy of this cipher is out of date. Resync the client and try again.',
+        });
+      }
+      const id = `attachment-${String(serial)}`;
+      cipher.attachments = [
+        ...(cipher.attachments ?? []),
+        {
+          id,
+          fileName: body.fileName as string,
+          key: body.key as string,
+          size: String(body.fileSize),
+          sizeName: `${String(body.fileSize)} Bytes`,
+        },
+      ];
+      cipher.revisionDate = now;
+      return json(200, {
+        attachmentId: id,
+        fileUploadType: server.fileUploadType,
+        url: '/elsewhere',
+      });
+    }
+    if (method === 'DELETE') {
+      cipher.attachments = (cipher.attachments ?? []).filter((a) => a.id !== attachmentId);
+      cipher.revisionDate = now;
+      server.files.delete(attachmentId!);
+      return new Response(null, { status: 200 });
+    }
+    server.files.set(attachmentId!, (raw as FormData).get('data') as Blob);
+    return new Response(null, { status: 200 });
+  }
   if (method === 'DELETE') {
     sync.ciphers = sync.ciphers.filter((c) => c !== cipher);
     return new Response(null, { status: 200 });

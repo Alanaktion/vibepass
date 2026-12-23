@@ -226,6 +226,11 @@ implementation detail; the UI, search, autofill engine, and message protocol sta
 >   `CiphersClient` and the organization key in `tests/encrypt.test.ts`;
 >   `org-write-check.mjs` passed 8 of 8 on Vaultwarden 1.37.5, including moving the seeded
 >   keyless login with its attachment.
+> - **Self-hosted Bitwarden (2026-12-23):** `write-check.mjs` run against Bitwarden Lite 2026.11.3
+>   on SQLite, without attachments and organizations (they need a license). It found and fixed
+>   items being read-only there, repeated websites, and an unrecognized conflict message. Moving
+>   or favoriting an item from its view fails there with a server error of Bitwarden's own
+>   (`UpdatePartialAsync` without SQL Server).
 > - **SSH keys (2026-12-23, issue #3):** generated (Ed25519, RSA 3072 and 4096) or imported
 >   (OpenSSH and PKCS#8, with or without a passphrase) in the editor; the private key stays in
 >   the worker until revealed or copied. Round trips with `CiphersClient` in both directions, and
@@ -405,7 +410,17 @@ Prioritized from beta feedback. Candidates from the spec:
   browser session). Checked by `tests/biometric.test.ts` and `scripts/dev/biometric-check.mjs` (8 of 8
   in Chromium with a virtual authenticator against Vaultwarden 1.37.5). Not yet: a check on a
   real Mac and Windows machine, and biometrics answering re-prompt.
-- Attachment upload.
+- Attachments (issue #6), **built 2026-12-23**: add (with progress and Stop) and delete from the
+  editor; from the popup, adding continues in the full view, because the file picker closes the
+  popup. Files move between page and worker in pieces over a port
+  (`src/shared/attachment-port.ts`), since extension messages stop at 64 MB, and Chrome uploads
+  from the offscreen document to report progress. Checked by `tests/attachments.test.ts` (with
+  the SDK as the oracle) and `write-check.mjs` (30 of 30 on Vaultwarden, including a 70 MB
+  file). A 499 MB file went up and down on Vaultwarden 1.37.5, with the extension's process
+  peaking near 3.2 GB, because the SDK encrypts a file in one piece. If the browser kills the
+  worker mid-upload, the reserved attachment stays on the item, without its file, until it is
+  deleted. Not yet: self-hosted Bitwarden and Firefox live, and servers that keep attachments in
+  Azure storage.
 - "Sign in with" provider logins (issue #11), **built 2026-12-03** ([ADR
   0007](adr/0007-sign-in-with-providers.md)): a `Sign in with` custom field per provider, editor
   and item view, provider button detection and click, the save banner after a provider click,

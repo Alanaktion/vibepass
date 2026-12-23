@@ -72,6 +72,8 @@ src/
     ssh-keys.ts  New SSH keys waiting for the editor to save them
     autolock.ts  Idle and system-lock auto-lock
     clipboard.ts Clears copied secrets after the timeout
+    attachments.ts Attachment transfers with a page, in pieces over a port; upload.ts sends the
+                 encrypted file from the offscreen document, which can report progress
     live-sync.ts Notifications hub (SignalR over WebSocket): pushes trigger a sync; polling stays
   popup/       Preact UI: setup, lock, quick find, item view, editor, generator, folders, trash,
                settings; full/ is the full view's three-pane layout (issue #15)
@@ -83,7 +85,8 @@ src/
                page-world stand-in for navigator.credentials (webauthn-page.ts)
   data/        Published site data, refreshed by scripts/dev/update-site-data.mjs: Bitwarden's
                Map the Web forms map, Apple's password rules and shared-credential groups
-  offscreen/   Chrome-only offscreen document that writes the clipboard for the worker
+  offscreen/   Chrome-only offscreen document: writes the clipboard and uploads encrypted
+               attachments for the worker
   api/         Bitwarden server API client: login, sync, cipher and folder writes; signalr.ts
                decodes the notifications hub's MessagePack frames
   crypto/      Thin wrapper over Bitwarden's SDK (WASM): KDF, keys, EncString, generator

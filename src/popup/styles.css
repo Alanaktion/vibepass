@@ -766,6 +766,25 @@ legend {
   font-size: 0.85rem;
 }
 
+.file-name {
+  overflow-wrap: anywhere;
+}
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.upload progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.attachments p {
+  margin: 0;
+}
+
 button.add {
   display: inline-flex;
   align-items: center;

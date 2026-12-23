@@ -7,7 +7,6 @@
  * web vault, browser extension, and mobile apps use to encrypt and decrypt items. It runs from
  * the same pinned package, initialized with the fixture account's keys.
  */
-import * as glue from '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.js';
 import type {
   Cipher,
   CipherView,
@@ -17,8 +16,6 @@ import type {
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { CipherResponse } from '../src/api/types';
 import {
-  KdfType,
-  decryptUserKeyWithPassword,
   encryptString,
   generateSshKey,
   makeCipherKey,
@@ -42,64 +39,15 @@ import {
 } from '../src/vault/encrypt';
 import { createPasskey, signAssertion, type NewPasskeyInput } from '../src/vault/passkey';
 import { CipherType, FieldType, UriMatch, type ItemDraft } from '../src/vault/types';
-import { officialVaults, type OfficialVaultFixture } from './fixtures';
+import { officialVaults } from './fixtures';
 import { ORG_ID, orgVault } from './fixtures/org';
+import { officialClient, userKeyOf } from './official-client';
 
 /** The SDK's enums are separate TypeScript enums with the same numbers. */
 const asSdk = (value: number): never => value as never;
 
 const NOW = new Date('2026-11-25T12:00:00Z');
 const NEW_ID = '0b7f4f2e-5d0a-4c55-9d43-6f1f1c2b9a01';
-
-async function userKeyOf(fixture: OfficialVaultFixture): Promise<SymmetricKey> {
-  const unlock = fixture.sync.userDecryption!.masterPasswordUnlock!;
-  const kdf =
-    unlock.kdf.kdfType === KdfType.Argon2id
-      ? {
-          type: KdfType.Argon2id as const,
-          iterations: unlock.kdf.iterations,
-          memoryMiB: unlock.kdf.memory!,
-          parallelism: unlock.kdf.parallelism!,
-        }
-      : { type: KdfType.PBKDF2_SHA256 as const, iterations: unlock.kdf.iterations };
-  return decryptUserKeyWithPassword(
-    unlock.masterKeyEncryptedUserKey,
-    fixture.password,
-    unlock.salt,
-    kdf,
-  );
-}
-
-/** Bitwarden's own client, unlocked with the fixture account's user key. */
-async function officialClient(
-  fixture: OfficialVaultFixture,
-  userKey: SymmetricKey,
-): Promise<PasswordManagerClient> {
-  await sdk();
-  const client = new glue.PasswordManagerClient(
-    { get_access_token: () => Promise.resolve(undefined) },
-    null,
-    new glue.ManagedSettingsClient(),
-  );
-  const unlock = fixture.sync.userDecryption!.masterPasswordUnlock!;
-  await client.crypto().initialize_user_crypto({
-    userId: fixture.sync.profile.id as never,
-    kdfParams:
-      unlock.kdf.kdfType === KdfType.Argon2id
-        ? {
-            argon2id: {
-              iterations: unlock.kdf.iterations,
-              memory: unlock.kdf.memory!,
-              parallelism: unlock.kdf.parallelism!,
-            },
-          }
-        : { pBKDF2: { iterations: unlock.kdf.iterations } },
-    email: fixture.email,
-    accountCryptographicState: { V1: { private_key: fixture.sync.profile.privateKey as never } },
-    method: { decryptedKey: { decrypted_user_key: toBase64(userKey) } },
-  });
-  return client;
-}
 
 /** What a server stores and returns for a create or update request. */
 function asStored(request: CipherRequest, id: string): CipherResponse {

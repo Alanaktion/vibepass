@@ -120,6 +120,17 @@ describe('ApiClient', () => {
     expect((requests[0]!.init!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
+  it('recognizes a stale copy in both servers’ words', async () => {
+    for (const message of [
+      'The client copy of this cipher is out of date. Resync the client and try again.',
+      'The item cannot be saved because it is out of date. To edit this item, first sync your vault, or log out and back in.',
+    ]) {
+      const { api } = client(() => json(400, { message }));
+      api.setAccessToken('tok');
+      await expect(api.updateCipher('a', {})).rejects.toMatchObject({ code: 'conflict' });
+    }
+  });
+
   it('reports an unreachable server', async () => {
     const api = new ApiClient({ baseUrl: 'https://vault.example.com' }, () =>
       Promise.reject(new TypeError('Failed to fetch')),

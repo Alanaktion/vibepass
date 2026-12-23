@@ -13,6 +13,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAttachment } from './attachment-port.mjs';
 import { createRequire } from 'node:module';
 import { generateTotp } from '../../src/vault/totp.ts';
 
@@ -133,9 +134,7 @@ try {
   const totp = /** @type {any} */ (await send('vault:totp', { id: login.id })).data;
   const expected = (await generateTotp('JBSWY3DPEHPK3PXP', Date.now())).code;
   check('TOTP code matches', totp.code === expected);
-  const file = /** @type {any} */ (
-    await send('vault:attachment', { id: login.id, attachmentId: detail.attachments[0]?.id })
-  ).data;
+  const file = await readAttachment(popup, login.id, detail.attachments[0]?.id);
   check(
     'attachment downloads and decrypts',
     Buffer.from(file?.base64 ?? '', 'base64').toString() === 'hello from an attachment\n',

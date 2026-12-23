@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAttachment } from './attachment-port.mjs';
 import { createRequire } from 'node:module';
 import { webcrypto } from 'node:crypto';
 import * as glue from '@bitwarden/sdk-internal/bitwarden_wasm_internal_bg.js';
@@ -308,14 +309,10 @@ try {
       new TextDecoder().decode(pc.symmetric_decrypt_filedata(file, fileKey)) ===
         'hello from an attachment\n',
   );
-  const opened = await send('vault:attachment', {
-    id: local.id,
-    attachmentId: raw.attachments[0].id,
-  });
+  const opened = await readAttachment(popup, local.id, raw.attachments[0].id);
   check(
     'Vibepass opens the moved attachment',
-    opened.ok &&
-      Buffer.from(opened.data.base64, 'base64').toString() === 'hello from an attachment\n',
+    opened.ok && Buffer.from(opened.base64, 'base64').toString() === 'hello from an attachment\n',
   );
 } catch (error) {
   // First line only: Playwright's call log can echo typed values, such as the password.

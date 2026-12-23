@@ -10,6 +10,7 @@ import {
   FieldType,
   type CardDraft,
   type DraftField,
+  type AttachmentSummary,
   type FolderSummary,
   type IdentityDraft,
   type ItemDraft,
@@ -22,6 +23,7 @@ import { trackUnsaved } from '../unsaved';
 import { errorMessage, hasMod, modLabel, withReprompt } from '../lib';
 import { CollectionChecks } from './CollectionPicker';
 import { CardFields, IdentityFields, SecretInput } from './DetailsEditor';
+import { AttachmentsEditor } from './AttachmentsEditor';
 import { IconButton } from './IconButton';
 import { SshKeyFields } from './SshKeyFields';
 import { isProviderField, prepareProviderFields, SignInWithEditor } from './SignInWithEditor';
@@ -104,13 +106,17 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [attachments, setAttachments] = useState<AttachmentSummary[]>([]);
+  /** A file is being added or deleted; the item's revision moves on when it finishes. */
+  const [filesBusy, setFilesBusy] = useState(false);
+  const filesBusyRef = useRef(false);
   const dirtyRef = useRef(false);
   /** An SSH key is being generated or imported, and isn't part of the draft yet. */
   const sshUnfinishedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   // The full view asks before leaving or closing the tab with unsaved changes (issue #15).
-  useEffect(() => trackUnsaved(() => dirtyRef.current), []);
+  useEffect(() => trackUnsaved(() => dirtyRef.current || filesBusyRef.current), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -145,6 +151,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
           setDraft(item.draft);
           setRevisionDate(item.revisionDate);
           setRestricted(Boolean(item.restricted));
+          setAttachments(item.attachments);
           setSavedOrgName(item.organization);
           setSavedOwner(item.owner);
           setOwner(item.owner);
@@ -201,8 +208,13 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
   }
 
   async function cancel() {
-    if (dirtyRef.current && !(await ctx.confirm('Discard your changes?', 'Discard'))) return;
+    if (filesBusyRef.current) {
+      if (!(await ctx.confirm('A file is still uploading. Stop and leave?', 'Stop'))) return;
+    } else if (dirtyRef.current && !(await ctx.confirm('Discard your changes?', 'Discard'))) {
+      return;
+    }
     dirtyRef.current = false;
+    filesBusyRef.current = false;
     onCancel();
   }
 
@@ -214,6 +226,10 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
     }
     if (id === null && draft.sshKey && !draft.sshKey.pending) {
       setError('Generate or import a key first');
+      return;
+    }
+    if (filesBusyRef.current) {
+      ctx.toast('Wait for the file to finish first');
       return;
     }
     const ready = prepare(draft);
@@ -304,7 +320,7 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
         <button
           type="button"
           class="primary fill"
-          disabled={!draft || saving}
+          disabled={!draft || saving || filesBusy}
           title={`Save (${modLabel()}S)`}
           onClick={() => void save()}
         >
@@ -562,6 +578,22 @@ export function EditView({ id, type, onSaved, onCancel }: Props) {
                 <Plus size={14} aria-hidden="true" /> Add field
               </button>
             </fieldset>
+          )}
+          {id !== null && (
+            <AttachmentsEditor
+              itemId={id}
+              attachments={attachments}
+              revisionDate={revisionDate}
+              isDirty={() => dirtyRef.current}
+              onChange={(change) => {
+                setAttachments(change.attachments);
+                if (change.revisionDate) setRevisionDate(change.revisionDate);
+              }}
+              onBusy={(busy) => {
+                filesBusyRef.current = busy;
+                setFilesBusy(busy);
+              }}
+            />
           )}
           <OwnerPicker
             targets={targets}
