@@ -36,8 +36,12 @@ observe fills, and race the extension.
   rejected, `src/background/router.ts`). Content scripts may send only the small set in
   `CONTENT_SCRIPT_ALLOWED` (`src/shared/messages.ts`); everything else is
   `EXTENSION_PAGE_ONLY`. A compromised page cannot ask for vault data.
-- **The worker trusts the browser, not the message**: sender tab, frame id, and URL come from
-  `Runtime.MessageSender`, never from the payload. Fill decisions use those values.
+- **The worker takes the tab and frame from the browser, not the message**
+  (`Runtime.MessageSender`). The inline menu's list and passkey requests use the sender's URL too.
+- **Fills use the URL the content script reports**: before a fill, the worker asks the page's
+  content script what is there (`content:inspect`) and matches items against the URL in that
+  reply, not the sender's. Page scripts can't forge the reply, but an attacker who has taken over
+  the page's renderer process can, and could name another site. See Known gaps.
 - **Inline menu and save banner choices require trusted input** (real clicks or keyboard), and
   the worker re-checks the sender's origin and tab before filling.
 - **A compromised page can still see what the user chose to fill.** That is the design: the page
@@ -72,10 +76,12 @@ Filling a secret into the wrong site is the worst everyday failure mode.
 
 Nothing readable about the vault may persist while locked.
 
-- **No plaintext on disk, ever**: decrypted data and keys live only in worker memory and
-  `storage.session`. The IndexedDB cache, `storage.local`, and logs hold ciphertext only. The
-  refresh token is encrypted with the user key. Locking clears the session key; logout removes the
-  cached vault.
+- **No vault secrets in plaintext on disk**: decrypted items and unwrapped keys live only in
+  worker memory and `storage.session`. The refresh token and equivalent domains are encrypted with
+  the user key. Locking clears the unlocked session; logout removes the cached vault.
+- **Account metadata is readable on disk**: the IndexedDB cache keeps the server's sync response,
+  where item contents are encrypted but the profile (email, organization names) and item metadata
+  (ids, types, dates) are not. `storage.local` holds settings, the server address, and the email.
 - **PIN unlock ([ADR 0005](adr/0005-pin-and-biometric-unlock.md))**: the PIN is stored only
   encrypted with the user key; the PIN-wrapped key stays in `storage.session` unless the user
   opted into across-restart PIN unlock. Every attempt is counted _before_ the KDF runs; five wrong
@@ -109,8 +115,9 @@ contents.
 MV3 workers die; state that must survive lives in the right store.
 
 - The unlocked user key, PIN gate, and pending logins are in `storage.session` (memory-grade,
-  cleared on lock or browser close). The vault cache is ciphertext in IndexedDB. Offline unlock
-  works from the cached vault plus the session key.
+  cleared when the browser closes). Locking clears the unlocked user key; PIN- and
+  biometric-wrapped keys stay so those unlocks work. The vault cache in IndexedDB holds encrypted
+  items and readable account metadata (boundary 3). Offline unlock works from the cached vault.
 
 ### 6. Updates and packaging
 
@@ -138,7 +145,7 @@ Writes are the sharpest tool: a bug can destroy or expose vault data.
 | -------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Malicious or compromised web page      | Read the vault, force fills, phish with the UI | Router sender checks, gesture-only fills, origin and item matching, re-prompt for sensitive items                          |
 | Malicious frame or embedder            | Card numbers from the wrong frame              | Frame origin rules, per-frame field values ([ADR 0004](adr/0004-frame-autofill.md))                                        |
-| Disk or backup reader                  | Secrets at rest                                | Ciphertext-only storage, session-key-only unlock state, encrypted refresh token                                            |
+| Disk or backup reader                  | Secrets at rest                                | Encrypted items, session-key-only unlock state, encrypted refresh token; account metadata is readable                      |
 | Shoulder surfer / stolen locked laptop | The unlocked session                           | Auto-lock on idle and system lock, PIN attempt limits, clipboard clearing                                                  |
 | Vault server compromise                | Corrupt or exfiltrate                          | Zero-knowledge ciphertext, HTTPS, decrypt-failure surfacing — cannot fully defend; the server is the user's trust decision |
 | Supply chain                           | Backdoor the build                             | Pinned exact versions, lockfile, SDK upgrade ritual, reproducible unsigned packages, GPL-3.0 for reviewability             |
@@ -159,6 +166,9 @@ These are outside what the extension can defend, and users should know:
 
 ## Known gaps
 
+- Fills match items against the URL the content script reports, not the browser's sender URL
+  (boundary 1). This matters only if the page's renderer process is compromised.
+- The vault cache keeps organization names and other profile fields in plaintext (boundary 3).
 - A live check against self-hosted Bitwarden, and Firefox live parity for autofill, editing,
   passkeys, and live sync, are still open release gates.
 - A third-party security assessment and assistive-technology testing remain release gates

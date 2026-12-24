@@ -4,7 +4,8 @@ export type CachedVault = Omit<SyncResponse, 'domains'> & { encryptedDomains?: s
 
 /**
  * Encrypted vault cache in IndexedDB for fast cold start and offline unlock.
- * Stores the sync response exactly as the server sent it (still encrypted). No plaintext.
+ * Stores the sync response as the server sent it: item contents are encrypted, but the profile
+ * (email, organization names) and item metadata are not. Equivalent domains are encrypted here.
  */
 export const DB_NAME = 'vibepass';
 export const DB_VERSION = 1;
