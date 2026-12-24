@@ -374,3 +374,20 @@ describe('inline menu on card and address forms', () => {
     expect(content.inspectPage().fields).toMatchObject({ card: true, identity: true });
   });
 });
+
+describe('fields the page hides', () => {
+  it.each([
+    ['see-through', 'opacity: 0', ''],
+    ['nearly see-through, by its parent', '', 'opacity: 0.05'],
+    ['clipped away', '', 'clip-path: inset(50%)'],
+    ['filtered away', 'filter: opacity(0)', ''],
+  ])('never fills a field that is %s', (_name, own, parent) => {
+    document.body.innerHTML = `<form><input id="n" autocomplete="given-name">
+      <input id="c" autocomplete="address-level2">
+      <div style="${parent}"><input id="t" autocomplete="tel" style="${own}"></div></form>`;
+    const filled = fillIdentity(IDENTITY);
+    expect(filled).toContain('firstName');
+    expect(filled).not.toContain('phone');
+    expect((document.getElementById('t') as HTMLInputElement).value).toBe('');
+  });
+});

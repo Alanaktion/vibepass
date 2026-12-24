@@ -98,6 +98,76 @@ export function isUsable(input: FormField): boolean {
   return true;
 }
 
+/**
+ * Whether the page hides a field in a way scrolling can't undo: see-through, clipped away, tiny,
+ * or parked outside the page. A page can ask for a name in plain view and collect a phone number
+ * or security code this way. Merely out of view is fine: long forms are filled whole.
+ * shortcut: a field under a cover or painted like its background still counts as seen, until
+ * the top page can afford IntersectionObserver v2, which also fails for floating labels.
+ */
+export function isConcealed(field: FormField): boolean {
+  const doc = field.ownerDocument;
+  const view = doc.defaultView;
+  const root = doc.documentElement;
+  if (!view) return false;
+  const layout = root.getBoundingClientRect().width > 0;
+  let { left, top, right, bottom } = field.getBoundingClientRect();
+  const gone = () => layout && (right - left < 8 || bottom - top < 8);
+  if (gone()) return true;
+  let opacity = 1;
+  /** The kind of positioning that lets the box escape the ancestors being looked at. */
+  let escape = '';
+  for (let el: Element | null = field; el; el = parentAcrossShadow(el)) {
+    const style = view.getComputedStyle(el);
+    opacity *= Number(style.opacity || 1);
+    if (opacity < 0.1 || /opacity\(0(\.0\d*)?\)/.test(style.filter)) return true;
+    if (style.clipPath && style.clipPath !== 'none') return true;
+    if (style.position === 'absolute' && /rect/.test(style.getPropertyValue('clip'))) return true;
+    if (escape === 'fixed') continue;
+    if (escape === 'absolute') {
+      if (style.position === 'static' && (style.transform || 'none') === 'none') continue;
+      escape = '';
+    }
+    // The page's own overflow scrolls the viewport; every other box clips what it holds.
+    if (layout && el !== field && el !== root && el !== doc.body) {
+      const box = el.getBoundingClientRect();
+      if (/auto|scroll/.test(style.overflowX)) {
+        if (right + el.scrollLeft <= box.left && style.direction !== 'rtl') return true;
+        ({ left, right } = box);
+      } else if (/hidden|clip/.test(style.overflowX)) {
+        left = Math.max(left, box.left);
+        right = Math.min(right, box.right);
+      }
+      if (/auto|scroll/.test(style.overflowY)) {
+        if (bottom + el.scrollTop <= box.top) return true;
+        ({ top, bottom } = box);
+      } else if (/hidden|clip/.test(style.overflowY)) {
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      if (gone()) return true;
+    }
+    if (style.position === 'fixed' || style.position === 'absolute') escape = style.position;
+  }
+  if (!layout) return false;
+  if (escape === 'fixed') {
+    return right <= 0 || bottom <= 0 || left >= view.innerWidth || top >= view.innerHeight;
+  }
+  const page = view.getComputedStyle(root);
+  if (bottom + view.scrollY <= 0) return true;
+  if (page.direction !== 'rtl' && right + view.scrollX <= 0) return true;
+  const sideways = [page, view.getComputedStyle(doc.body)].some((s) =>
+    /hidden|clip/.test(s.overflowX),
+  );
+  return sideways && left >= root.clientWidth;
+}
+
+function parentAcrossShadow(el: Element): Element | null {
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
 /** A field's autocomplete value as detection reads it (site map role, else the page's), lowercased. */
 export function fieldAutocomplete(input: FormField): string {
   return autocomplete(input);

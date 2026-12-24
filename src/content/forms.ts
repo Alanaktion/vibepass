@@ -15,7 +15,7 @@
 
 import type { CardFill, IdentityFill } from '../shared/messages';
 import { fieldAutocomplete, type FormField } from './autocomplete';
-import { allFields, fillInput, isUsable } from './detect';
+import { allFields, fillInput, isConcealed, isUsable } from './detect';
 import { isSearchField } from './fields';
 
 export type CardKey =
@@ -615,7 +615,7 @@ function collect<K extends string>(
   const found: Partial<Record<K, FormField>> = {};
   for (const field of fields) {
     const role = fieldRole(field);
-    if (role?.form !== form) continue;
+    if (role?.form !== form || isConcealed(field)) continue;
     // One section at a time: shipping fields stay out of a billing fill, and the other way.
     const own = sectionOf(field);
     if (section && own && own !== section) continue;

@@ -62,6 +62,9 @@ Filling a secret into the wrong site is the worst everyday failure mode.
   origin matches the item; cards and addresses only into visible https frames from the page's own
   site or a known payment provider (`src/background/payment-frames.ts`); each frame gets only the
   values for its own fields, so a card frame never sees the security code.
+- **Card and address fills skip fields the page hides**: see-through, clipped away, tiny, or
+  outside the page (`isConcealed` in `src/content/detect.ts`), so a form can't collect more than
+  it shows. A field under a cover, or painted like its background, still counts as visible.
 - **Sandboxed pages and frames are never filled** (an opaque origin, from `<iframe sandbox>` or a
   CSP `sandbox` header): they carry the site's URL, but the site isolated them on purpose. The
   content script doesn't start there (`main` in `src/content/index.ts`).
