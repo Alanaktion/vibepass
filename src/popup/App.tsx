@@ -109,6 +109,14 @@ export function App() {
     [],
   );
 
+  const askMasterPassword = useCallback(
+    (error?: string) =>
+      new Promise<{ masterPassword: string } | null>((resolve) => {
+        setDialog({ kind: 'master-password', resolve, ...(error === undefined ? {} : { error }) });
+      }),
+    [],
+  );
+
   const ctx = useMemo<PopupContext | null>(
     () =>
       status && {
@@ -119,12 +127,13 @@ export function App() {
         pageForms,
         toast: showToast,
         askPassword,
+        askMasterPassword,
         confirm: (message, confirmLabel) =>
           new Promise<boolean>((resolve) => {
             setDialog({ kind: 'confirm', message, confirmLabel, resolve });
           }),
       },
-    [status, settings, tab, pageForms, showToast, askPassword],
+    [status, settings, tab, pageForms, showToast, askPassword, askMasterPassword],
   );
 
   const back = useCallback(() => {

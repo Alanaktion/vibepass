@@ -1625,7 +1625,7 @@ export class VaultService {
   /** Master password re-prompt: check the password against the account, offline. */
   async verifyPassword(password: string | undefined): Promise<void> {
     if (!password) {
-      throw new CodedError('Enter your master password to use this item', 'reprompt-required');
+      throw new CodedError('Enter your master password to continue', 'reprompt-required');
     }
     const account = this.vault.currentAccount;
     if (!account) throw new Error('Log in first');

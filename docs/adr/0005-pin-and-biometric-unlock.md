@@ -33,6 +33,9 @@ worked for him on Firefox on macOS.
   master password again. This is weaker than Bitwarden, which never accepts a PIN for
   re-prompt: re-prompt guards against someone at an unlocked computer, and a PIN is easier to
   watch someone type. It is Alan's call to offer it, so it is opt-in.
+- **Setting it up needs the master password** (added 2026-12-24), as does changing the PIN,
+  letting it do more, and turning on biometric unlock. Otherwise someone at an unlocked browser
+  could make their own PIN and answer re-prompts with it.
 
 ## Biometrics: findings (2026-11-28)
 

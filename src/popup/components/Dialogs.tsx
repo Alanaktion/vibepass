@@ -9,6 +9,12 @@ export type DialogRequest =
       error?: string;
     }
   | {
+      /** The master password for a settings change; never the PIN. */
+      kind: 'master-password';
+      resolve: (value: { masterPassword: string } | null) => void;
+      error?: string;
+    }
+  | {
       kind: 'confirm';
       message: string;
       confirmLabel: string;
@@ -63,9 +69,10 @@ export function Dialog({
     );
   }
 
-  const usePin = pinReprompt && preferPin;
-  const finish = (value: RepromptAnswer | null) => {
-    request.resolve(value);
+  const pinAllowed = pinReprompt && request.kind === 'password';
+  const usePin = pinAllowed && preferPin;
+  const cancel = () => {
+    request.resolve(null);
     onDone();
   };
   return (
@@ -80,12 +87,15 @@ export function Dialog({
           class="stack"
           onSubmit={(e) => {
             e.preventDefault();
-            finish(usePin ? { pin: password } : { masterPassword: password });
+            if (request.kind === 'password' && usePin) request.resolve({ pin: password });
+            else request.resolve({ masterPassword: password });
+            onDone();
           }}
         >
           <p>
-            This item asks for your {usePin ? 'PIN' : 'master password'}. You won’t be asked again
-            until you close Vibepass or it locks.
+            {request.kind === 'master-password'
+              ? 'Enter your master password to change this setting.'
+              : `This item asks for your ${usePin ? 'PIN' : 'master password'}. You won’t be asked again until you close Vibepass or it locks.`}
           </p>
           <label>
             {usePin ? 'PIN' : 'Master password'}
@@ -106,7 +116,7 @@ export function Dialog({
               {request.error}
             </p>
           )}
-          {pinReprompt && (
+          {pinAllowed && (
             <button
               type="button"
               class="link"
@@ -119,12 +129,7 @@ export function Dialog({
             </button>
           )}
           <div class="row end">
-            <button
-              type="button"
-              onClick={() => {
-                finish(null);
-              }}
-            >
+            <button type="button" onClick={cancel}>
               Cancel
             </button>
             <button type="submit" class="primary" disabled={password === ''}>

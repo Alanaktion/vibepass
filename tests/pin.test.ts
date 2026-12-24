@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHandlers } from '../src/background/handlers';
 import { MAX_PIN_ATTEMPTS, VaultService } from '../src/background/service';
 import { deriveLoginKeys, unwrapUserKey } from '../src/crypto';
 import { createSearchIndex } from '../src/search';
 import type { CodedError } from '../src/shared/errors';
 import { VaultState } from '../src/vault/state';
 import { CipherType } from '../src/vault/types';
+import { loadSettings, saveSettings } from '../src/storage/settings';
 import { officialVaults } from './fixtures';
 import { createTestService, fakeServer } from './helpers';
 
@@ -28,7 +30,7 @@ function setup() {
   return { server, vault, search, service, deps };
 }
 
-async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
+async function codeOf(promise: unknown): Promise<string | undefined> {
   try {
     await promise;
   } catch (error) {
@@ -175,6 +177,48 @@ describe('PIN unlock', { timeout: 60_000 }, () => {
     await service.logout();
     expect(deps.stored.pin).toBeNull();
     expect(deps.stored.pinSession).toBeNull();
+  });
+
+  it('needs the master password to weaken what it protects', async () => {
+    const { service, vault, search, deps } = setup();
+    await service.login(LOGIN);
+    const handlers = createHandlers({
+      vault,
+      search,
+      service,
+      settings: { load: loadSettings, save: saveSettings },
+    });
+    const { password: masterPassword } = fixture;
+    const off = { afterRestart: false, reprompt: false };
+
+    expect(await codeOf(handlers['pin:set']({ pin: PIN, ...off }, {}))).toBe('reprompt-required');
+    await expect(
+      handlers['pin:set']({ pin: PIN, ...off, masterPassword: 'wrong' }, {}),
+    ).rejects.toThrow(/incorrect master password/i);
+    expect(deps.stored.pin).toBeNull();
+    await handlers['pin:set']({ pin: PIN, ...off, masterPassword }, {});
+
+    // Replacing the PIN, or letting it do more, asks again. Letting it do less doesn't.
+    expect(await codeOf(handlers['pin:set']({ pin: '1357', ...off }, {}))).toBe(
+      'reprompt-required',
+    );
+    for (const patch of [{ reprompt: true }, { afterRestart: true }]) {
+      expect(await codeOf(handlers['pin:options'](patch, {}))).toBe('reprompt-required');
+    }
+    const on = await handlers['pin:options']({ reprompt: true, masterPassword }, {});
+    expect(on.pin.repromptSetting).toBe(true);
+    expect((await handlers['pin:options']({ reprompt: false }, {})).pin.repromptSetting).toBe(
+      false,
+    );
+
+    // The passkey check is the same kind of setting; the password never lands in storage.
+    const skip = { skipPasskeyVerification: true };
+    expect(await codeOf(handlers['settings:set'](skip, {}))).toBe('reprompt-required');
+    expect((await loadSettings()).skipPasskeyVerification).toBe(false);
+    const saved = await handlers['settings:set']({ ...skip, masterPassword }, {});
+    expect(saved.skipPasskeyVerification).toBe(true);
+    expect(saved).not.toHaveProperty('masterPassword');
+    await handlers['settings:set']({ skipPasskeyVerification: false }, {});
   });
 
   it('turns the PIN off', async () => {

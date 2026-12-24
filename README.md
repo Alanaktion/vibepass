@@ -121,7 +121,8 @@ autofill, and a calm item view. Nothing to migrate.
   browser restarts, then the master password is needed once; "Ask for my master password after
   the browser restarts" can be turned off. Five wrong PINs in a row turn PIN unlock off until
   the next master password unlock, which turns it back on without asking for the PIN again.
-  Optionally, the PIN also answers items with master password re-prompt.
+  Optionally, the PIN also answers items with master password re-prompt. Setting or changing the
+  PIN, or letting it do more, asks for the master password.
 - **Touch ID and Windows Hello:** Settings, Lock and unlock, "Unlock with Touch ID". Vibepass saves a passkey
   named "Vibepass unlock" for your vault server's domain and unlocks with it, without
   Bitwarden's desktop app. Unlocking opens a small window for the browser's prompt. Needs Chrome
@@ -276,6 +277,9 @@ browser only where it must: Chrome uses `background.service_worker`, Firefox use
   which can stay open for days, the grant also ends 5 minutes after the password is entered. With "Accept my PIN
   for items that ask for the master password" on, the PIN answers instead, and wrong PINs count
   toward the same five-try limit as unlocking.
+- Settings that weaken what the master password protects ask for it, never the PIN: setting or
+  changing a PIN, letting it work after a restart or on re-prompted items, turning on biometric
+  unlock, and skipping identity verification for passkeys.
 - PIN unlock uses Bitwarden's construction: the account's KDF (PBKDF2 or Argon2id, salted with
   the email) over the PIN wraps the user key. The PIN itself is stored only encrypted with the
   user key. By default the PIN-wrapped key lives in `storage.session`, so it is gone when the

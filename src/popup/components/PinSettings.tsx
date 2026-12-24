@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import type { PinOptions } from '../../shared/messages';
 import { sendMessage } from '../../shared/messaging';
 import { usePopup } from '../context';
-import { errorMessage } from '../lib';
+import { errorMessage, withReprompt } from '../lib';
 import { Toggle } from './SettingsControls';
 
 /** Matches the worker's MIN_PIN_LENGTH; the worker checks again. */
@@ -36,7 +36,11 @@ export function PinSettings() {
     setBusy(true);
     setError(null);
     try {
-      ctx.onStatus(await sendMessage('pin:set', { pin: value, ...options }));
+      const status = await withReprompt(ctx.askMasterPassword, (answer) =>
+        sendMessage('pin:set', { pin: value, ...options, ...answer }),
+      );
+      if (!status) return;
+      ctx.onStatus(status);
       setEditing(false);
       ctx.toast(pin.set ? 'PIN changed' : 'PIN unlock is on');
     } catch (err) {
@@ -49,9 +53,16 @@ export function PinSettings() {
   }
 
   function change(patch: Partial<PinOptions>) {
-    sendMessage('pin:options', patch).then(ctx.onStatus, (err: unknown) => {
-      ctx.toast(errorMessage(err, 'Could not save'));
-    });
+    withReprompt(ctx.askMasterPassword, (answer) =>
+      sendMessage('pin:options', { ...patch, ...answer }),
+    ).then(
+      (status) => {
+        if (status) ctx.onStatus(status);
+      },
+      (err: unknown) => {
+        ctx.toast(errorMessage(err, 'Could not save'));
+      },
+    );
   }
 
   if (editing) {

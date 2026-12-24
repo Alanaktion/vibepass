@@ -71,14 +71,14 @@ export type RepromptAnswer = { masterPassword: string } | { pin: string };
  * re-prompt on. Components pass an `ask` function (it shows the dialog, with the last error)
  * and wrap their secret actions with `withReprompt`.
  */
-export type AskPassword = (error?: string) => Promise<RepromptAnswer | null>;
+export type AskPassword<A = RepromptAnswer> = (error?: string) => Promise<A | null>;
 
 /** Wrong answers ask again; anything else is a real failure. */
 const RETRY = /incorrect master password|incorrect pin|too many incorrect pins/i;
 
-export async function withReprompt<T>(
-  ask: AskPassword,
-  action: (answer?: RepromptAnswer) => Promise<T>,
+export async function withReprompt<T, A = RepromptAnswer>(
+  ask: AskPassword<A>,
+  action: (answer?: A) => Promise<T>,
 ): Promise<T | null> {
   try {
     return await action();

@@ -120,6 +120,11 @@ export const POPUP_PORT_PREFIX = 'vibepass-popup:';
 /** The same for a full-view tab (issue #15), whose grants end after a few minutes. */
 export const FULL_VIEW_PORT_PREFIX = 'vibepass-full:';
 
+/** The master password again, for a change that needs it. A PIN is never enough here. */
+export interface MasterPassword {
+  masterPassword?: string;
+}
+
 export interface RepromptFields {
   masterPassword?: string;
   /** The PIN instead of the master password, when the user turned that on. */
@@ -326,11 +331,15 @@ export interface MessageMap {
   };
   'vault:unlock': { request: { masterPassword: string }; response: VaultStatus };
   'vault:unlock-pin': { request: { pin: string }; response: VaultStatus };
-  'pin:set': { request: { pin: string } & PinOptions; response: VaultStatus };
-  'pin:options': { request: Partial<PinOptions>; response: VaultStatus };
+  /**
+   * Changes that weaken what the master password protects need it again, because re-prompt guards
+   * against someone at an unlocked browser. Without it the worker answers `reprompt-required`.
+   */
+  'pin:set': { request: { pin: string } & PinOptions & MasterPassword; response: VaultStatus };
+  'pin:options': { request: Partial<PinOptions> & MasterPassword; response: VaultStatus };
   'pin:remove': { request: undefined; response: VaultStatus };
   /** Opens a window for Touch ID or Windows Hello; answers once it is done or cancelled. */
-  'biometric:enroll': { request: undefined; response: VaultStatus };
+  'biometric:enroll': { request: MasterPassword; response: VaultStatus };
   'biometric:unlock': { request: undefined; response: VaultStatus };
   'biometric:remove': { request: undefined; response: VaultStatus };
   'vault:logout': { request: undefined; response: VaultStatus };
@@ -481,7 +490,7 @@ export interface MessageMap {
   /** Open the full view in a tab (issue #15), optionally on an item or page. */
   'ui:open-full': { request: { target?: FullViewTarget }; response: undefined };
   'settings:get': { request: undefined; response: Settings };
-  'settings:set': { request: Partial<Settings>; response: Settings };
+  'settings:set': { request: Partial<Settings> & MasterPassword; response: Settings };
 }
 
 export type MessageType = keyof MessageMap;

@@ -184,6 +184,9 @@ These are not style preferences. A change that breaks one is a bug.
   encrypted with the user key; the PIN-wrapped user key stays in `storage.session` unless the
   user chose PIN unlock across restarts. Every PIN attempt is counted before the KDF runs, and
   after five wrong ones the PIN-wrapped key is deleted until the master password is entered.
+- Settings that weaken what the master password protects (setting a PIN, letting it do more,
+  biometric unlock, skipping passkey verification) need it again, checked in the worker
+  (`verifyPassword` in `src/background/handlers.ts`). A PIN is never enough.
 - Two-step login ([ADR 0006](docs/adr/0006-two-step-login-in-tabs.md)): a login waiting for its
   second step lives in the worker and `storage.session` only (hash and stretched key, or the
   device request's keys; never the password), for at most 15 minutes. Security key and Duo

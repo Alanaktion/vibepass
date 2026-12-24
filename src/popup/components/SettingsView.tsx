@@ -12,7 +12,7 @@ import browser from '../../shared/browser';
 import { sendMessage } from '../../shared/messaging';
 import type { Settings } from '../../storage/settings';
 import { usePopup } from '../context';
-import { errorMessage } from '../lib';
+import { errorMessage, withReprompt } from '../lib';
 import { IconButton } from './IconButton';
 import { AutofillSettings } from './AutofillSettings';
 import { SecuritySettings, lockSummary } from './SecuritySettings';
@@ -84,9 +84,16 @@ export function SettingsView({ page, onPage, onBack, onSettings, onOpen }: Props
   }, [page]);
 
   const save: SaveSettings = (patch) => {
-    sendMessage('settings:set', patch).then(onSettings, (e: unknown) => {
-      ctx.toast(errorMessage(e, 'Could not save'));
-    });
+    withReprompt(ctx.askMasterPassword, (answer) =>
+      sendMessage('settings:set', { ...patch, ...answer }),
+    ).then(
+      (saved) => {
+        if (saved) onSettings(saved);
+      },
+      (e: unknown) => {
+        ctx.toast(errorMessage(e, 'Could not save'));
+      },
+    );
   };
 
   const back = () => {

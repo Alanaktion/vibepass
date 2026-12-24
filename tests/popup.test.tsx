@@ -485,6 +485,46 @@ describe('popup', () => {
     expect(calls.filter((c) => c.type === 'vault:reveal')).toHaveLength(3);
   });
 
+  it('asks for the master password, never the PIN, for a setting that weakens it', async () => {
+    const pin = { ...NO_PIN, set: true, unlock: true, reprompt: true, repromptSetting: true };
+    const calls = backend(
+      { ...base, pin },
+      {
+        'settings:set': (payload) =>
+          (payload as { masterPassword?: string }).masterPassword === 'right'
+            ? { ok: true, data: { ...DEFAULT_SETTINGS, skipPasskeyVerification: true } }
+            : { ok: false, error: 'Enter it', code: 'reprompt-required' },
+      },
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Autofill' }));
+    const toggle = () =>
+      screen.getByRole<HTMLInputElement>('switch', { name: 'Skip identity verification' });
+    fireEvent.click(toggle());
+    const dialog = await screen.findByRole('dialog', { name: 'Master password required' });
+    expect(within(dialog).queryByText(/PIN/)).toBeNull();
+    // Cancelling leaves the switch off.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(toggle().checked).toBe(false);
+
+    fireEvent.click(toggle());
+    fireEvent.input(await screen.findByLabelText('Master password'), {
+      target: { value: 'right' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => {
+      expect(toggle().checked).toBe(true);
+    });
+    expect(calls.at(-1)?.payload).toEqual({
+      skipPasskeyVerification: true,
+      masterPassword: 'right',
+    });
+  });
+
   it('asks before filling an item not saved for the page', async () => {
     let forced = false;
     backend(base, {

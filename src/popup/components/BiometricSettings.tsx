@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { sendMessage } from '../../shared/messaging';
 import { useBiometricSupport } from '../biometric';
 import { usePopup } from '../context';
-import { errorMessage } from '../lib';
+import { errorMessage, withReprompt } from '../lib';
 import { Toggle } from './SettingsControls';
 
 /** Turn Touch ID or Windows Hello unlock on or off, where the browser and device can do it. */
@@ -16,7 +16,13 @@ export function BiometricSettings() {
     setBusy(true);
     try {
       // Turning it on opens a window for the browser's prompt, which usually closes this popup.
-      ctx.onStatus(await sendMessage(on ? 'biometric:enroll' : 'biometric:remove'));
+      const status = on
+        ? await withReprompt(ctx.askMasterPassword, (answer) =>
+            sendMessage('biometric:enroll', { ...answer }),
+          )
+        : await sendMessage('biometric:remove');
+      if (!status) return;
+      ctx.onStatus(status);
       if (on) ctx.toast(`${support.label} unlock is on`);
     } catch (err) {
       ctx.toast(errorMessage(err, 'Could not change biometric unlock'));

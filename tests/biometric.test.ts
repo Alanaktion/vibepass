@@ -92,7 +92,14 @@ describe('biometric unlock', { timeout: 30_000 }, () => {
       },
     });
     const sender = {};
-    const enrolled = await handlers['biometric:enroll'](undefined, sender);
+    await expect(handlers['biometric:enroll']({}, sender)).rejects.toMatchObject({
+      code: 'reprompt-required',
+    });
+    expect(requests).toEqual([]);
+    const enrolled = await handlers['biometric:enroll'](
+      { masterPassword: LOGIN.masterPassword },
+      sender,
+    );
     expect(enrolled.biometric).toBe(true);
     expect(requests[0]).toMatchObject({ mode: 'enroll', rpId: 'vault.example.com' });
     expect(steps).toContain('starting setup');

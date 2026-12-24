@@ -20,6 +20,7 @@ vi.mock('webextension-polyfill', () => {
   return {
     default: {
       runtime: {
+        getManifest: () => ({ version: '0.0.0' }),
         id: 'test-extension-id',
         getURL: (path: string) => `chrome-extension://test-extension-id/${path}`,
         sendMessage: vi.fn(),
@@ -55,7 +56,7 @@ vi.mock('webextension-polyfill', () => {
         ),
       },
       alarms: { onAlarm: { addListener: vi.fn() } },
-      commands: { onCommand: { addListener: vi.fn() } },
+      commands: { onCommand: { addListener: vi.fn() }, getAll: vi.fn(() => Promise.resolve([])) },
     },
   };
 });

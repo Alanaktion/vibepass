@@ -17,6 +17,8 @@ export interface PopupContext {
   /** Card and address forms on the tab's page, once the page has answered. */
   pageForms: PageForms | null;
   askPassword: AskPassword;
+  /** For settings that weaken what the master password protects: a PIN is never enough. */
+  askMasterPassword: AskPassword<{ masterPassword: string }>;
   confirm: (message: string, confirmLabel: string) => Promise<boolean>;
   toast: (message: string) => void;
 }

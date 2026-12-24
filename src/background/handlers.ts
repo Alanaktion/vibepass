@@ -141,10 +141,17 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
     },
     'vault:unlock': ({ masterPassword }) => service.unlock(masterPassword),
     'vault:unlock-pin': ({ pin }) => service.unlockWithPin(pin),
-    'pin:set': ({ pin, afterRestart, reprompt }) => service.setPin(pin, { afterRestart, reprompt }),
-    'pin:options': (patch) => service.setPinOptions(patch),
+    'pin:set': async ({ pin, afterRestart, reprompt, masterPassword }) => {
+      await service.verifyPassword(masterPassword);
+      return service.setPin(pin, { afterRestart, reprompt });
+    },
+    'pin:options': async ({ masterPassword, ...patch }) => {
+      if (patch.afterRestart || patch.reprompt) await service.verifyPassword(masterPassword);
+      return service.setPinOptions(patch);
+    },
     'pin:remove': () => service.removePin(),
-    'biometric:enroll': async () => {
+    'biometric:enroll': async ({ masterPassword }) => {
+      await service.verifyPassword(masterPassword);
       const ask = need(ctx.biometric, 'Biometric unlock');
       const finish = finishBiometricFor(service, ctx.extensionOrigin);
       const salt = toBase64(crypto.getRandomValues(new Uint8Array(32)));
@@ -361,6 +368,12 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       return undefined;
     },
     'settings:get': () => need(ctx.settings, 'Settings').load(),
-    'settings:set': (patch) => need(ctx.settings, 'Settings').save(patch),
+    'settings:set': async ({ masterPassword, ...patch }) => {
+      const settings = need(ctx.settings, 'Settings');
+      if (patch.skipPasskeyVerification && !(await settings.load()).skipPasskeyVerification) {
+        await service.verifyPassword(masterPassword);
+      }
+      return settings.save(patch);
+    },
   };
 }

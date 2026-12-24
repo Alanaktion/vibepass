@@ -124,7 +124,7 @@ try {
   await popup.getByLabel('Search vault', { exact: true }).waitFor();
 
   // Set up: the window makes a platform passkey and returns its PRF output.
-  const enrolling = send('biometric:enroll');
+  const enrolling = send('biometric:enroll', { masterPassword: password });
   const first = await inWindow();
   const enrolled = await enrolling;
   const credentials = first.added;
@@ -173,7 +173,7 @@ try {
     .click();
   await popup.getByLabel('Search vault', { exact: true }).waitFor();
   await send('biometric:remove');
-  const gateEnrolling = send('biometric:enroll');
+  const gateEnrolling = send('biometric:enroll', { masterPassword: password });
   const gateWindow = await inWindow({ prf: false });
   const gateEnrolled = await gateEnrolling;
   check(
@@ -190,7 +190,7 @@ try {
   // Chrome can stop the worker while the Touch ID sheet is up (seen on macOS). The window's
   // answer must still finish setup, in the restarted worker.
   await send('biometric:remove');
-  const restartEnrolling = send('biometric:enroll').catch(() => null);
+  const restartEnrolling = send('biometric:enroll', { masterPassword: password }).catch(() => null);
   const latePage = await context.waitForEvent('page', {
     predicate: (p) => p.url().includes('biometric='),
   });

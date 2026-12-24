@@ -89,6 +89,9 @@ Nothing readable about the vault may persist while locked.
   encrypted with the user key; the PIN-wrapped key stays in `storage.session` unless the user
   opted into across-restart PIN unlock. Every attempt is counted _before_ the KDF runs; five wrong
   PINs delete the wrapped key until the master password is entered.
+- **Settings that weaken the master password's protection need it again**: setting or changing a
+  PIN, letting it do more, biometric unlock, and skipping passkey verification
+  (`src/background/handlers.ts`). Someone at an unlocked browser can't set their own way in.
 - **Two-step login ([ADR 0006](adr/0006-two-step-login-in-tabs.md))**: pending state lives in the
   worker and `storage.session` only — hash and stretched key, or device request keys, never the
   password — for at most 15 minutes. Security key and Duo answers count only from the tab the
