@@ -608,6 +608,9 @@ declare global {
 }
 
 function main(): void {
+  // A sandboxed page or frame has the site's URL but not its origin: the site isolated it on
+  // purpose (user content, a preview), so it gets nothing saved for the site.
+  if (self.origin === 'null') return;
   // The flag stops a second copy when the worker injects the script into a tab that already
   // has it.
   if (window.__vibepassContent) return;

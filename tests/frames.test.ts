@@ -340,6 +340,22 @@ describe('autofill in frames, frame side', () => {
     expect(info).toMatchObject({ focused: true, cardKeys: ['number', 'exp'] });
   });
 
+  it.each([
+    ['null', 0],
+    ['https://site.test', 1],
+  ])('starts only where the page has its own origin (%s)', async (origin, listeners) => {
+    const flag = window as { __vibepassContent?: boolean };
+    delete flag.__vibepassContent;
+    vi.resetModules();
+    vi.stubGlobal('origin', origin);
+    const { default: browser } = await import('webextension-polyfill');
+    const add = vi.mocked(browser.runtime.onMessage.addListener);
+    vi.mocked(browser.runtime.sendMessage).mockResolvedValue({ ok: true, data: {} });
+    add.mockClear();
+    await import('../src/content/index');
+    expect(Math.min(add.mock.calls.length, 1)).toBe(listeners);
+  });
+
   it('treats a field the browser says is covered as hidden', async () => {
     class Observer {
       constructor(private readonly callback: IntersectionObserverCallback) {}

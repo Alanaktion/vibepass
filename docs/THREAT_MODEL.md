@@ -62,6 +62,9 @@ Filling a secret into the wrong site is the worst everyday failure mode.
   origin matches the item; cards and addresses only into visible https frames from the page's own
   site or a known payment provider (`src/background/payment-frames.ts`); each frame gets only the
   values for its own fields, so a card frame never sees the security code.
+- **Sandboxed pages and frames are never filled** (an opaque origin, from `<iframe sandbox>` or a
+  CSP `sandbox` header): they carry the site's URL, but the site isolated them on purpose. The
+  content script doesn't start there (`main` in `src/content/index.ts`).
 - **"Sign in with" chains ([ADR 0007](adr/0007-sign-in-with-providers.md))**: may fill the linked
   provider login without a new gesture, but only in that tab, on the provider's https domains,
   within 5 minutes, once per page, three pages per chain, never a re-prompt item. Auto-submit is
