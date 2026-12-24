@@ -184,6 +184,10 @@ These are outside what the extension can defend, and users should know:
 
 - Fills match items against the URL the content script reports, not the browser's sender URL
   (boundary 1). This matters only if the page's renderer process is compromised.
+- Someone who can read extension storage (developer tools at an unlocked computer) can get around
+  the lock while the browser runs. `storage.session` keeps the PIN-wrapped key, so the five-try
+  limit doesn't stop guessing outside Vibepass, and in biometric gate mode it keeps the wrapped
+  key together with the key that opens it. Biometric unlock with PRF doesn't have this gap.
 - The vault cache keeps organization names and other profile fields in plaintext (boundary 3).
 - A live check against self-hosted Bitwarden, and Firefox live parity for autofill, editing,
   passkeys, and live sync, are still open release gates.
