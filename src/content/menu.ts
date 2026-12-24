@@ -5,9 +5,11 @@
  * popover) where the browser supports it, so page modals don't cover it. It never holds
  * secrets: rows carry names and usernames, and a pick asks the worker to fill.
  *
- * Only trusted input picks a row: the page can't script a click or Enter into it.
+ * Only trusted input picks a row, and only once the menu has been in plain view for a moment
+ * (prompt-guard.ts): the page can't script a click or Enter into it, or hide it under a decoy.
  */
 import type { InlineMenuItem } from '../shared/messages';
+import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 export type MenuRow =
   | { kind: 'item'; item: InlineMenuItem }
@@ -175,6 +177,7 @@ function rowLabel(row: MenuRow): { name: string; sub: string | null } {
 
 export class InlineMenu {
   private host: HTMLElement | null = null;
+  private guard: PromptGuard | null = null;
   private list: HTMLElement | null = null;
   private search: HTMLInputElement | null = null;
   private head: HTMLElement | null = null;
@@ -227,9 +230,11 @@ export class InlineMenu {
       removeEventListener('scroll', this.schedule, true);
       removeEventListener('resize', this.schedule);
       cancelAnimationFrame(this.frame);
+      this.guard?.stop();
       this.host.remove();
     }
     this.host = null;
+    this.guard = null;
     this.list = null;
     this.announcement = null;
     this.search = null;
@@ -282,8 +287,12 @@ export class InlineMenu {
   pickActive(): boolean {
     const row = this.pickable()[this.active];
     if (!row) return false;
-    this.callbacks.onPick(row);
+    this.pick(row);
     return true;
+  }
+
+  private pick(row: MenuRow): void {
+    if (this.guard?.accepts()) this.callbacks.onPick(row);
   }
 
   private pickable(): MenuRow[] {
@@ -295,7 +304,7 @@ export class InlineMenu {
     // Inline !important beats page styles that target the element.
     host.setAttribute(
       'style',
-      [
+      hostStyle([
         'position: fixed',
         'inset: auto',
         'margin: 0',
@@ -306,15 +315,13 @@ export class InlineMenu {
         'display: block',
         'z-index: 2147483647',
         'color-scheme: light dark',
-      ]
-        .map((rule) => `${rule} !important`)
-        .join('; '),
+      ]),
     );
     host.setAttribute('popover', 'manual');
     const root = host.attachShadow({ mode: 'closed' });
     this.root = root;
     const style = document.createElement('style');
-    style.textContent = STYLE;
+    style.textContent = STYLE + GUARD_STYLE;
     const panel = document.createElement('div');
     panel.className = 'menu';
     const list = document.createElement('div');
@@ -331,7 +338,7 @@ export class InlineMenu {
       const target = event.target instanceof Element ? event.target.closest('[data-index]') : null;
       const index = Number(target?.getAttribute('data-index') ?? -1);
       const row = this.pickable()[index];
-      if (row) this.callbacks.onPick(row);
+      if (row) this.pick(row);
     });
     const status = document.createElement('div');
     status.setAttribute('role', 'status');
@@ -405,6 +412,7 @@ export class InlineMenu {
       // Not supported or not allowed here: the fixed position and z-index still apply.
     }
     this.host = host;
+    this.guard = new PromptGuard(host);
     this.list = list;
     addEventListener('scroll', this.schedule, { capture: true, passive: true });
     addEventListener('resize', this.schedule, { passive: true });
@@ -507,5 +515,6 @@ export class InlineMenu {
     host.style.setProperty('top', `${String(Math.round(top))}px`, 'important');
     host.style.setProperty('left', `${String(Math.round(left))}px`, 'important');
     host.style.setProperty('width', `${String(Math.round(width))}px`, 'important');
+    this.guard?.moved();
   }
 }

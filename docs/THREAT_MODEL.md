@@ -42,8 +42,11 @@ observe fills, and race the extension.
   content script what is there (`content:inspect`) and matches items against the URL in that
   reply, not the sender's. Page scripts can't forge the reply, but an attacker who has taken over
   the page's renderer process can, and could name another site. See Known gaps.
-- **Inline menu and save banner choices require trusted input** (real clicks or keyboard), and
-  the worker re-checks the sender's origin and tab before filling.
+- **Inline menu, save banner, and passkey prompt choices require trusted input in plain view**
+  (`src/content/prompt-guard.ts`): a real click or key counts only when the page hasn't changed,
+  moved, or covered the prompt and it has been in place for half a second. Firefox can't report
+  a cover that lets clicks through, so that one trick still works there. The worker re-checks the
+  sender's tab and frame before filling.
 - **A compromised page can still see what the user chose to fill.** That is the design: the page
   receives the credential. Vibepass limits _which_ items can be filled without asking
   (see boundary 2) but cannot un-ring that bell.

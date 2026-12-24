@@ -5,6 +5,7 @@
  * trusted clicks and key presses answer it, so the page can't save or dismiss on the user's behalf.
  */
 import type { SaveAnswer, SavePrompt } from '../shared/messages';
+import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 export interface BannerCallbacks {
   /** Send the answer to the worker; resolves to a short confirmation to show, or throws. */
@@ -60,6 +61,7 @@ const CONFIRM_MS = 2500;
 
 export class SaveBanner {
   private host: HTMLElement | null = null;
+  private guard: PromptGuard | null = null;
   private card: HTMLElement | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** The prompt on screen, so the same one isn't rebuilt (and an edited name lost). */
@@ -82,6 +84,8 @@ export class SaveBanner {
 
   close(): void {
     clearTimeout(this.timer);
+    this.guard?.stop();
+    this.guard = null;
     this.host?.remove();
     this.host = null;
     this.card = null;
@@ -92,7 +96,7 @@ export class SaveBanner {
     const host = document.createElement('vibepass-banner');
     host.setAttribute(
       'style',
-      [
+      hostStyle([
         'position: fixed',
         'top: 12px',
         'right: 12px',
@@ -106,14 +110,12 @@ export class SaveBanner {
         'display: block',
         'z-index: 2147483647',
         'color-scheme: light dark',
-      ]
-        .map((rule) => `${rule} !important`)
-        .join('; '),
+      ]),
     );
     host.setAttribute('popover', 'manual');
     const root = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
-    style.textContent = CARD_STYLE;
+    style.textContent = CARD_STYLE + GUARD_STYLE;
     const card = document.createElement('div');
     card.className = 'card';
     card.setAttribute('role', 'dialog');
@@ -133,6 +135,7 @@ export class SaveBanner {
       // No popover support: the fixed position and z-index still apply.
     }
     this.host = host;
+    this.guard = new PromptGuard(host);
     this.card = card;
   }
 
@@ -147,12 +150,12 @@ export class SaveBanner {
     return el;
   }
 
-  /** A button that only answers to a real click (or Enter or Space on it). */
+  /** A button that only answers to a real click (or Enter or Space on it) while in plain view. */
   private button(label: string, className: string, onClick: () => void): HTMLButtonElement {
     const button = this.el('button', className, label);
     button.type = 'button';
     button.addEventListener('click', (event) => {
-      if (event.isTrusted) onClick();
+      if (event.isTrusted && this.guard?.accepts()) onClick();
     });
     return button;
   }
@@ -183,7 +186,9 @@ export class SaveBanner {
       name.addEventListener('keydown', (event) => {
         if (event.isTrusted && event.key === 'Enter') {
           event.preventDefault();
-          void this.answer({ action: 'save', name: name.value }, status);
+          if (this.guard?.accepts()) {
+            void this.answer({ action: 'save', name: name.value }, status);
+          }
         }
       });
       label.append(name);
@@ -318,7 +323,7 @@ export class SaveBanner {
     name.addEventListener('keydown', (event) => {
       if (event.isTrusted && event.key === 'Enter') {
         event.preventDefault();
-        save();
+        if (this.guard?.accepts()) save();
       }
     });
     const actions = this.el('div', 'actions');

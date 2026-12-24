@@ -277,7 +277,7 @@ try {
   await open(site, at('shop.test', '/split'));
   await site.click('#ccname');
   await site.locator('vibepass-menu').waitFor({ state: 'attached', timeout: 3000 });
-  await site.waitForTimeout(150);
+  await site.waitForTimeout(750);
   await site.keyboard.press('ArrowDown');
   await site.keyboard.press('Enter');
   await site.waitForTimeout(500);

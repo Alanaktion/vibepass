@@ -186,6 +186,8 @@ const clickBanner = async (
   );
   await cdp.detach();
   const [x1, y1, , , x3, y3] = model.content;
+  // Clicks count only once the banner has settled (SETTLE_MS in src/content/prompt-guard.ts).
+  await page.waitForTimeout(750);
   await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);
 };
 const waitForAx = async (

@@ -731,7 +731,7 @@ try {
   await site.keyboard.type(`signup-${stamp}`);
   // The username field shows saved logins for the site; Tab moves on, as a user would.
   await site.keyboard.press('Tab');
-  await site.waitForTimeout(400);
+  await site.waitForTimeout(750);
   await site.keyboard.press('ArrowDown');
   await site.keyboard.press('Enter');
   await site.waitForTimeout(400);
@@ -745,7 +745,7 @@ try {
   await site.click('#go');
   await site.waitForURL('**/welcome');
   await site.locator('vibepass-banner').waitFor({ timeout: 5000 });
-  await site.waitForTimeout(300);
+  await site.waitForTimeout(750);
   // The banner is in a closed shadow root: reach it with the keyboard, as a user could.
   await site.keyboard.press('Tab');
   await site.keyboard.press('Control+a');
@@ -774,7 +774,7 @@ try {
   await site.keyboard.press('Enter');
   await site.waitForURL('**/welcome');
   await site.locator('vibepass-banner').waitFor({ timeout: 5000 });
-  await site.waitForTimeout(300);
+  await site.waitForTimeout(750);
   await site.keyboard.press('Tab');
   await site.keyboard.press('Enter');
   await site.waitForTimeout(800);

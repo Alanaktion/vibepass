@@ -5,6 +5,7 @@
  */
 import type { PasskeyChoice } from '../shared/messages';
 import { CARD_STYLE } from './banner';
+import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 const EXTRA_STYLE = `
 .list { display: flex; flex-direction: column; gap: 4px; }
@@ -28,6 +29,7 @@ const BROWSER_LABEL = 'Use another device or security key';
 
 export class PasskeyPrompt {
   private host: HTMLElement | null = null;
+  private guard: PromptGuard | null = null;
   private card: HTMLElement | null = null;
   private status: HTMLElement | null = null;
   private onEscape: (() => void) | null = null;
@@ -37,6 +39,8 @@ export class PasskeyPrompt {
   }
 
   close(): void {
+    this.guard?.stop();
+    this.guard = null;
     this.host?.remove();
     this.host = null;
     this.card = null;
@@ -77,7 +81,7 @@ export class PasskeyPrompt {
         }),
       ]);
       this.end(card);
-      list.querySelector('button')?.focus();
+      card.focus();
     });
   }
 
@@ -127,7 +131,7 @@ export class PasskeyPrompt {
         }),
       ]);
       this.end(card);
-      save.focus();
+      card.focus();
     });
   }
 
@@ -228,7 +232,7 @@ export class PasskeyPrompt {
     const host = document.createElement('vibepass-passkey');
     host.setAttribute(
       'style',
-      [
+      hostStyle([
         'position: fixed',
         'top: 12px',
         'right: 12px',
@@ -242,18 +246,19 @@ export class PasskeyPrompt {
         'display: block',
         'z-index: 2147483647',
         'color-scheme: light dark',
-      ]
-        .map((rule) => `${rule} !important`)
-        .join('; '),
+      ]),
     );
     host.setAttribute('popover', 'manual');
     const root = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
-    style.textContent = CARD_STYLE + EXTRA_STYLE;
+    style.textContent = CARD_STYLE + EXTRA_STYLE + GUARD_STYLE;
     const card = document.createElement('div');
     card.className = 'card';
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-label', 'Vibepass passkey');
+    // Takes focus instead of the approving button: a key the user was already typing in the page
+    // must not approve. Tab goes to the first choice.
+    card.tabIndex = -1;
     card.addEventListener('keydown', (event) => {
       if (event.isTrusted && event.key === 'Escape') {
         event.stopPropagation();
@@ -269,6 +274,7 @@ export class PasskeyPrompt {
       // No popover support: the fixed position and z-index still apply.
     }
     this.host = host;
+    this.guard = new PromptGuard(host);
     this.card = card;
   }
 
@@ -283,12 +289,12 @@ export class PasskeyPrompt {
     return el;
   }
 
-  /** A button that only answers to a real click (or Enter or Space on it). */
+  /** A button that only answers to a real click (or Enter or Space on it) while in plain view. */
   private button(label: string, className: string, onClick: () => void): HTMLButtonElement {
     const button = this.el('button', className, label);
     button.type = 'button';
     button.addEventListener('click', (event) => {
-      if (event.isTrusted) onClick();
+      if (event.isTrusted && this.guard?.accepts()) onClick();
     });
     return button;
   }

@@ -129,7 +129,8 @@ const tabIdOf = (/** @type {string} */ url) =>
 const menuBox = async (page) => {
   const host = page.locator('vibepass-menu');
   await host.waitFor({ state: 'attached', timeout: 3000 });
-  await page.waitForTimeout(150);
+  // Picks count only once the menu has settled (SETTLE_MS in src/content/prompt-guard.ts).
+  await page.waitForTimeout(750);
   return /** @type {{ x: number; y: number; width: number; height: number }} */ (
     await host.boundingBox()
   );

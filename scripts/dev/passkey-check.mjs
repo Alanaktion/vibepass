@@ -252,16 +252,19 @@ try {
     await page.waitForFunction(() => window.result !== undefined, null, { timeout: 15_000 });
     return page.evaluate(() => window.result);
   };
-  const prompt = () =>
-    page.waitForFunction(() => document.querySelector('vibepass-passkey') !== null, null, {
+  const prompt = async () => {
+    await page.waitForFunction(() => document.querySelector('vibepass-passkey') !== null, null, {
       timeout: 5000,
     });
+    // Answers count only once the prompt has settled (SETTLE_MS in src/content/prompt-guard.ts).
+    await page.waitForTimeout(750);
+  };
   const promptGone = () =>
     page.waitForFunction(() => document.querySelector('vibepass-passkey') === null, null, {
       timeout: 5000,
     });
 
-  // Create: Vibepass asks, the user presses Enter on "Save passkey".
+  // Create: Vibepass asks, the user tabs to "Save passkey" and presses Enter.
   const before = (await officialPasskeys()).length;
   await page.click('#register');
   await prompt();
@@ -269,6 +272,7 @@ try {
     'the prompt is in a closed shadow root',
     await page.evaluate(() => document.querySelector('vibepass-passkey')?.shadowRoot === null),
   );
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   const verify = async () => {
     await new Promise((resolve, reject) => {
@@ -308,9 +312,10 @@ try {
       stored.userHandle === Buffer.from('user-1234').toString('base64url'),
   );
 
-  // Sign in: pick the passkey with Enter.
+  // Sign in: pick the passkey with Tab and Enter.
   await page.click('#signin');
   await prompt();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await verify();
   const signedIn = await result();
@@ -347,6 +352,7 @@ try {
   });
   await page.click('#register');
   await prompt();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');

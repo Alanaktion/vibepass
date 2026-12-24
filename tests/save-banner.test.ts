@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import browser from 'webextension-polyfill';
 import { isNewPasswordField, readSubmitted } from '../src/content/detect';
+import { PromptGuard } from '../src/content/prompt-guard';
 import type { InlineMenuState, SavePrompt } from '../src/shared/messages';
 
 function page(html: string) {
@@ -146,6 +147,7 @@ describe('save banner and generator on the page', () => {
     expect(content.menuRows({ ...UNLOCKED, canGenerate: false }, first)).toEqual([]);
     first.focus();
     await flush();
+    vi.spyOn(PromptGuard.prototype, 'accepts').mockReturnValue(true);
     const menu = content.inlineMenu();
     expect(menu.anchor).toBe(first);
     menu.move(1);

@@ -6,6 +6,7 @@ import {
   suppressBrowserAutocomplete,
 } from '../src/content/detect';
 import { InlineMenu } from '../src/content/menu';
+import { PromptGuard } from '../src/content/prompt-guard';
 import type { InlineMenuState } from '../src/shared/messages';
 
 const ITEM = { id: 'item-1', name: 'Example', username: 'alice', reprompt: false, recent: false };
@@ -89,6 +90,8 @@ describe('more form types', () => {
 describe('inline menu', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
+    // The guard has its own tests (prompt-guard.test.ts).
+    vi.spyOn(PromptGuard.prototype, 'accepts').mockReturnValue(true);
   });
 
   it('shows matching logins on a login field, and fills the one picked', async () => {
