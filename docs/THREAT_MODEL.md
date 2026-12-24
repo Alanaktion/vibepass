@@ -142,6 +142,10 @@ Writes are the sharpest tool: a bug can destroy or expose vault data.
   understand, so editing never drops data ([ADR 0002](adr/0002-write-path.md)).
 - `tests/encrypt.test.ts` checks round trips against Bitwarden's own cipher code; never weaken it.
 - All writes sit behind the off-by-default `allowEdits` setting, checked in the worker.
+- **Saving from a page names shared destinations**: the save banner and passkey prompt say which
+  logins belong to an organization and where a new one goes, and never default to a shared login
+  while there is another choice. A member could plant a login for a site to collect what others
+  save on it.
 - **SSH keys**: the editor sees only the public key and fingerprint; a generated or imported
   private key waits in worker memory until saved or the vault locks (`src/background/ssh-keys.ts`).
 

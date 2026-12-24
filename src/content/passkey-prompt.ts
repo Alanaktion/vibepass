@@ -3,8 +3,8 @@
  * behaves like the save banner (closed shadow root, top layer, trusted input only), so the page
  * can neither read it nor click it on the user's behalf. It shows names and usernames, never keys.
  */
-import type { PasskeyChoice } from '../shared/messages';
-import { CARD_STYLE } from './banner';
+import type { LoginTarget, PasskeyChoice } from '../shared/messages';
+import { CARD_STYLE, newLoginLabel, targetLabel } from './banner';
 import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 const EXTRA_STYLE = `
@@ -89,7 +89,8 @@ export class PasskeyPrompt {
   save(
     rpId: string,
     userName: string,
-    logins: { id: string; name: string; username: string | null }[],
+    logins: LoginTarget[],
+    destination?: string,
   ): Promise<CreateAnswer> {
     return new Promise((resolve) => {
       const card = this.open(() => {
@@ -102,19 +103,18 @@ export class PasskeyPrompt {
         const label = this.el('label', '', 'Save in');
         select = this.el('select', '');
         for (const login of logins) {
-          const option = this.el(
-            'option',
-            '',
-            login.username ? `${login.name} (${login.username})` : login.name,
-          );
+          const option = this.el('option', '', targetLabel(login));
           option.value = login.id;
           select.append(option);
         }
-        const fresh = this.el('option', '', 'A new login');
+        const fresh = this.el('option', '', newLoginLabel(destination));
         fresh.value = '';
         select.append(fresh);
+        if (logins[0]?.sharedWith) select.value = '';
         label.append(select);
         card.append(label);
+      } else if (destination) {
+        card.append(this.el('div', 'sub', `Saves to ${destination}`));
       }
       const save = this.button('Save passkey', 'primary', () => {
         resolve({ action: 'save', cipherId: select?.value || null });

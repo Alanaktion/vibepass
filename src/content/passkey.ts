@@ -171,7 +171,12 @@ async function handleCreate(
     return;
   }
   for (;;) {
-    const answer = await prompt.save(options.rpId, request.user.name, options.logins);
+    const answer = await prompt.save(
+      options.rpId,
+      request.user.name,
+      options.logins,
+      options.destination,
+    );
     if (!isCurrent()) return;
     if (answer.action === 'cancel') {
       end(cancelled());

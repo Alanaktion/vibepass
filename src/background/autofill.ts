@@ -736,11 +736,7 @@ export function createAutofill(deps: AutofillDeps) {
             kind: 'update',
             host,
             username: username ?? candidates[0]?.username ?? null,
-            items: candidates.map((c) => ({
-              id: c.hit.id,
-              name: c.hit.name,
-              username: c.hit.subtitle,
-            })),
+            items: deps.service.loginTargets(candidates.map((c) => c.hit)),
           }
         : newLoginPrompt(host, username, url);
     if (!prompt) return null;
@@ -829,13 +825,15 @@ export function createAutofill(deps: AutofillDeps) {
           .map((m) => ({ id: m.id, name: m.name, username: m.subtitle }))
       : [];
     const host = page.url.hostname;
+    const destination = deps.service.defaultOwnerLabel();
     const prompt: SavePrompt = {
       kind: 'provider',
       host,
       provider: click.provider,
       providerName: providerName(click.provider),
       suggestedName: host.replace(/^www\./, ''),
-      items: matches.map((m) => ({ id: m.id, name: m.name, username: m.subtitle })),
+      items: deps.service.loginTargets(matches),
+      ...(destination ? { destination } : {}),
       accounts,
     };
     for (const [tab, entry] of pending) if (now() - entry.at > SAVE_PROMPT_MS) pending.delete(tab);

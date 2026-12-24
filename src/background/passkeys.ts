@@ -192,17 +192,20 @@ export function createPasskeys(deps: PasskeyDeps) {
     }
 
     // Logins for this site that have no passkey yet; the one with the same username first.
-    const logins = deps.search
-      .matchesFor(pageUrl)
-      .filter((m) => {
-        if (m.type !== CipherType.Login || m.reprompt) return false;
-        const raw = deps.vault.raw(m.id);
-        return raw !== null && raw.edit !== false && !raw.login?.fido2Credentials?.length;
-      })
-      .map((m) => ({ id: m.id, name: m.name, username: m.subtitle }));
-    const same = logins.findIndex((l) => l.username === request.userName);
-    if (same > 0) logins.unshift(...logins.splice(same, 1));
-    return { state: 'ready', rpId: where.rpId, logins };
+    const matches = deps.search.matchesFor(pageUrl).filter((m) => {
+      if (m.type !== CipherType.Login || m.reprompt) return false;
+      const raw = deps.vault.raw(m.id);
+      return raw !== null && raw.edit !== false && !raw.login?.fido2Credentials?.length;
+    });
+    const isSame = (m: { subtitle: string | null }) => m.subtitle === request.userName;
+    matches.sort((a, b) => Number(isSame(b)) - Number(isSame(a)));
+    const destination = deps.service.defaultOwnerLabel();
+    return {
+      state: 'ready',
+      rpId: where.rpId,
+      logins: deps.service.loginTargets(matches),
+      ...(destination ? { destination } : {}),
+    };
   }
 
   async function create(

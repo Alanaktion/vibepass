@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import browser from 'webextension-polyfill';
 import { isNewPasswordField, readSubmitted } from '../src/content/detect';
+import { SaveBanner } from '../src/content/banner';
+import { PasskeyPrompt } from '../src/content/passkey-prompt';
 import { PromptGuard } from '../src/content/prompt-guard';
 import type { InlineMenuState, SavePrompt } from '../src/shared/messages';
 
@@ -135,6 +137,30 @@ describe('save banner and generator on the page', () => {
     expect(bannerHost()?.shadowRoot).toBeNull();
     content.saveBanner().close();
     expect(bannerHost()).toBeNull();
+  });
+
+  it('names the organization before saving onto a shared login', () => {
+    const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
+    const card = () => attach.mock.results.at(-1)!.value as ShadowRoot;
+    const shared = { id: 's', name: 'Wiki', username: 'al', sharedWith: 'Acme' };
+    const own = { id: 'o', name: 'Mine', username: 'al' };
+
+    const banner = new SaveBanner({ onAnswer: () => Promise.resolve('') });
+    banner.show({ kind: 'update', host: 'ex.test', username: 'al', items: [shared] });
+    expect(card().textContent).toContain('Shared with Acme. Its members will be able to see');
+    banner.show({ kind: 'update', host: 'ex.test', username: 'al', items: [own, shared] });
+    expect(card().querySelector('select')?.value).toBe('o');
+    expect(card().querySelector('select')?.textContent).toContain('Wiki (al), shared with Acme');
+    banner.close();
+
+    // With only shared logins, a new one is the default.
+    const prompt = new PasskeyPrompt();
+    void prompt.save('ex.test', 'al', [shared]);
+    expect(card().querySelector('select')?.value).toBe('');
+    void prompt.save('ex.test', 'al', [], 'Acme · Design');
+    expect(card().textContent).toContain('Saves to Acme · Design');
+    prompt.close();
+    attach.mockRestore();
   });
 
   it('offers a strong password on a sign-up field and fills it and its confirm field', async () => {

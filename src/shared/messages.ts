@@ -216,6 +216,15 @@ export interface SaveItemRequest {
   owner?: ItemOwner;
 }
 
+/** A saved login a prompt can write to. */
+export interface LoginTarget {
+  id: string;
+  name: string;
+  username: string | null;
+  /** The organization that owns it: its members will be able to read what is saved. */
+  sharedWith?: string;
+}
+
 /**
  * What a page's submitted login means for the vault, shown as a banner on the page. Names and
  * usernames only: the password stays in the worker until the user answers.
@@ -235,8 +244,8 @@ export type SavePrompt =
       kind: 'update';
       host: string;
       username: string | null;
-      /** Logins for the site this could update, best first. */
-      items: { id: string; name: string; username: string | null }[];
+      /** Logins for the site this could update, the user's own first, then best first. */
+      items: LoginTarget[];
     }
   | {
       /** The user came back from a "Sign in with" provider: remember how they signed in. */
@@ -246,8 +255,10 @@ export type SavePrompt =
       provider: string;
       providerName: string;
       suggestedName: string;
-      /** Logins for the site the provider could be added to, best first. Empty: a new login. */
-      items: { id: string; name: string; username: string | null }[];
+      /** Logins for the site it could be added to, the user's own first. Empty: a new login. */
+      items: LoginTarget[];
+      /** Where a new login goes, when that isn't the user's own vault. */
+      destination?: string;
       /** The user's logins for the provider's site, to link; the one just filled first. */
       accounts: { id: string; name: string; username: string | null }[];
     };
@@ -298,8 +309,10 @@ export type PasskeyCreateOptions =
   | {
       state: 'ready';
       rpId: string;
-      /** Logins for the site without a passkey, which the new one can join; best first. */
-      logins: { id: string; name: string; username: string | null }[];
+      /** Logins for the site without a passkey, which the new one can join; the user's own first. */
+      logins: LoginTarget[];
+      /** Where a new login goes, when that isn't the user's own vault. */
+      destination?: string;
     };
 
 /** Map of message type -> { request payload, response payload }. */

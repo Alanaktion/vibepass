@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAutofill } from '../src/background/autofill';
+import { createPasskeys } from '../src/background/passkeys';
 import { createSearchIndex } from '../src/search';
 import type { ContentRequest } from '../src/shared/messages';
 import { DEFAULT_SETTINGS } from '../src/storage/settings';
@@ -184,6 +185,64 @@ describe('vault scopes', () => {
       service.saveItem({ id: null, draft, owner: { organizationId: null, collectionIds: [] } }),
     ).rejects.toThrow('turned off');
     expect(server.writes).toHaveLength(writes);
+  });
+
+  it('says which logins are shared, and never makes one the default over the user’s own', async () => {
+    const { service, autofill, search, vault } = await setup();
+    const page = 'https://wiki.example.org/login';
+    const shared = search.matchesFor(page)[0]!;
+    expect(shared).toMatchObject({ id: ORG_CIPHER_ID, organizationId: ORG_ID });
+    const submit = () =>
+      autofill.submitted(7, page, {
+        username: shared.subtitle,
+        password: 'my own password',
+        newPassword: null,
+      });
+    const target = { id: shared.id, name: shared.name, username: shared.subtitle };
+    expect(await submit()).toMatchObject({
+      kind: 'update',
+      items: [{ ...target, sharedWith: 'Acme' }],
+    });
+
+    // The user's own login for the same account comes first, whatever the shared one is called.
+    const own = newDraft(CipherType.Login);
+    own.name = 'zz mine';
+    own.login = {
+      username: shared.subtitle ?? '',
+      password: 'old',
+      totp: '',
+      uris: [{ uri: page, match: null }],
+    };
+    const ownId = await service.saveItem({ id: null, draft: own });
+    const prompt = await submit();
+    if (prompt?.kind !== 'update') throw new Error('expected an update');
+    expect(prompt.items.map((i) => [i.id, i.sharedWith])).toEqual([
+      [ownId, undefined],
+      [shared.id, 'Acme'],
+    ]);
+
+    // The passkey prompt gets the same, and where a new login goes when that is shared too.
+    const passkeys = createPasskeys({
+      verify: () => Promise.resolve(),
+      vault,
+      search,
+      service,
+      settings: () => Promise.resolve({ ...DEFAULT_SETTINGS, allowEdits: true }),
+    });
+    const options = () =>
+      passkeys.createOptions(page, {
+        rpId: 'wiki.example.org',
+        algorithms: [-7],
+        excludeCredentials: [],
+        userName: shared.subtitle ?? '',
+      });
+    expect(await options()).toMatchObject({ logins: [{ id: ownId }, { sharedWith: 'Acme' }] });
+    expect(await options()).not.toHaveProperty('destination');
+    await service.setScopes([ACME]);
+    expect(await options()).toMatchObject({
+      logins: [{ id: shared.id, sharedWith: 'Acme' }],
+      destination: 'Acme · Design',
+    });
   });
 
   it('offers to save into a shown vault, and says when the site’s login is hidden', async () => {

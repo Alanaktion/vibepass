@@ -4,7 +4,7 @@
  * layer, holds no secrets (names and usernames only; the password stays in the worker), and only
  * trusted clicks and key presses answer it, so the page can't save or dismiss on the user's behalf.
  */
-import type { SaveAnswer, SavePrompt } from '../shared/messages';
+import type { LoginTarget, SaveAnswer, SavePrompt } from '../shared/messages';
 import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 export interface BannerCallbacks {
@@ -55,6 +55,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .error { color: #ff8787; }
 }
 `;
+
+/** A saved login in a prompt's list, saying when others will read what is saved on it. */
+export function targetLabel({ name, username, sharedWith }: LoginTarget): string {
+  const label = username ? `${name} (${username})` : name;
+  return sharedWith ? `${label}, shared with ${sharedWith}` : label;
+}
+
+/** The "A new login" choice, saying where it goes when that isn't the user's own vault. */
+export function newLoginLabel(destination: string | undefined): string {
+  return destination ? `A new login in ${destination}` : 'A new login';
+}
 
 /** How long a confirmation ("Saved") stays before the banner goes away. */
 const CONFIRM_MS = 2500;
@@ -226,16 +237,16 @@ export class SaveBanner {
       ),
     );
     if (prompt.username) card.append(this.el('div', 'sub', prompt.username));
+    if (prompt.items.length === 1 && first?.sharedWith) {
+      const text = `Shared with ${first.sharedWith}. Its members will be able to see this password.`;
+      card.append(this.el('div', 'sub', text));
+    }
     let select: HTMLSelectElement | null = null;
     if (prompt.items.length > 1) {
       const label = this.el('label', '', 'Login');
       select = this.el('select', '');
       for (const item of prompt.items) {
-        const option = this.el(
-          'option',
-          '',
-          item.username ? `${item.name} (${item.username})` : item.name,
-        );
+        const option = this.el('option', '', targetLabel(item));
         option.value = item.id;
         select.append(option);
       }
@@ -270,19 +281,18 @@ export class SaveBanner {
       const label = this.el('label', '', 'Save to');
       target = this.el('select', '');
       for (const item of prompt.items) {
-        const option = this.el(
-          'option',
-          '',
-          item.username ? `${item.name} (${item.username})` : item.name,
-        );
+        const option = this.el('option', '', targetLabel(item));
         option.value = item.id;
         target.append(option);
       }
-      const fresh = this.el('option', '', 'A new login');
+      const fresh = this.el('option', '', newLoginLabel(prompt.destination));
       fresh.value = NEW;
       target.append(fresh);
+      if (prompt.items[0]?.sharedWith) target.value = NEW;
       label.append(target);
       card.append(label);
+    } else if (prompt.destination) {
+      card.append(this.el('div', 'sub', `Saves to ${prompt.destination}`));
     }
     const nameLabel = this.el('label', '', 'Name');
     const name = this.el('input', '');

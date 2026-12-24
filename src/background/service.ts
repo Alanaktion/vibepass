@@ -56,6 +56,7 @@ import {
   NO_PIN,
   type AttachmentChange,
   type LoginRequest,
+  type LoginTarget,
   type PendingLoginView,
   type PinOptions,
   type SaveItemRequest,
@@ -122,6 +123,7 @@ import {
   FieldType,
   type AttachmentSummary,
   type CipherDetail,
+  type CipherSummary,
   type EditableItem,
   type FolderSummary,
   type ItemOwner,
@@ -1507,6 +1509,21 @@ export class VaultService {
     const target = this.saveTargets().find((t) => t.id === owner.organizationId);
     const collection = target?.collections.find((c) => c.id === owner.collectionIds[0]);
     return target ? [target.name, collection?.name].filter(Boolean).join(' · ') : null;
+  }
+
+  /**
+   * Logins as a prompt lists them, saying which are shared: whoever shares an organization's
+   * login reads what is saved on it. The user's own come first, so a shared one (which another
+   * member could have planted for this site) is never the default while there is a choice.
+   */
+  loginTargets(items: readonly CipherSummary[]): LoginTarget[] {
+    const targets = items.map((item): LoginTarget => {
+      const { id, name, subtitle: username, organizationId } = item;
+      if (!organizationId) return { id, name, username };
+      const org = this.vault.organizations.find((o) => o.id === organizationId);
+      return { id, name, username, sharedWith: org?.name ?? 'an organization' };
+    });
+    return targets.sort((a, b) => Number('sharedWith' in a) - Number('sharedWith' in b));
   }
 
   /** Whether any login saved for this page is in a vault this profile hides. */
