@@ -159,7 +159,7 @@ export async function decryptVault(
 }
 
 export function ownerKeyFor(
-  cipher: CipherResponse,
+  cipher: Pick<CipherResponse, 'organizationId'>,
   userKey: SymmetricKey,
   orgKeys: ReadonlyMap<string, SymmetricKey>,
 ): SymmetricKey | null {

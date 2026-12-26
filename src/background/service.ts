@@ -1622,8 +1622,6 @@ export class VaultService {
     if (!userKey) throw new CodedError('Vibepass is locked', 'locked');
     const raw = this.vault.raw(id);
     if (!raw) throw new Error('That item is no longer in your vault');
-    const ownerKey = ownerKeyFor(raw, userKey, this.vault.orgKeys);
-    if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
     if (secret && raw.reprompt === 1 && !this.grants.has(secret.session)) {
       if (secret.pin !== undefined) {
         await this.verifyPin(secret.pin, userKey);
@@ -1634,9 +1632,31 @@ export class VaultService {
       this.assertKey(userKey);
       this.grants.grant(secret.session);
     }
-    const item = await decryptCipher(raw, ownerKey);
+    const item = await this.withOwnerKey(raw, userKey, (key) => decryptCipher(raw, key));
     this.assertKey(userKey);
     return item;
+  }
+
+  /**
+   * Call `run` with the key of an item's owner: the user's, or a copy of the organization's. A sync
+   * replaces the organization keys and zeroes the old ones, so work that awaits while holding one
+   * would go on with an all-zero key, and could upload a secret encrypted with it. The user key
+   * needs no copy: only a lock zeroes it, and `assertKey` catches that before anything is sent.
+   */
+  private async withOwnerKey<T>(
+    item: Pick<CipherResponse, 'organizationId'>,
+    userKey: SymmetricKey,
+    run: (ownerKey: SymmetricKey) => Promise<T>,
+  ): Promise<T> {
+    const live = ownerKeyFor(item, userKey, this.vault.orgKeys);
+    if (!live) throw new Error('This item belongs to an organization you can no longer read');
+    if (live === userKey) return run(userKey);
+    const copy = live.slice();
+    try {
+      return await run(copy);
+    } finally {
+      copy.fill(0);
+    }
   }
 
   /** Master password re-prompt: check the password against the account, offline. */
@@ -1703,12 +1723,11 @@ export class VaultService {
     if (!meta.url) throw new Error('The server did not return a download link');
     const encrypted = await api.download(meta.url);
 
-    const ownerKey = ownerKeyFor(raw, userKey, this.vault.orgKeys);
-    if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
-    const itemKey = await cipherKey(raw, ownerKey);
-    const wrapped = meta.key ?? local.key;
-    const fileKey = wrapped ? await unwrapKey(wrapped, itemKey) : itemKey;
-    const bytes = await decryptFile(encrypted, fileKey);
+    const bytes = await this.withOwnerKey(raw, userKey, async (ownerKey) => {
+      const itemKey = await cipherKey(raw, ownerKey);
+      const wrapped = meta.key ?? local.key;
+      return decryptFile(encrypted, wrapped ? await unwrapKey(wrapped, itemKey) : itemKey);
+    });
     this.assertKey(userKey);
     return { fileName: local.fileName, bytes };
   }
@@ -1871,12 +1890,11 @@ export class VaultService {
     if (base && !request.overwrite && request.revisionDate !== base.revisionDate) {
       throw new ConflictError();
     }
-    const ownerKey = base ? ownerKeyFor(base, userKey, this.vault.orgKeys) : userKey;
-    if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
-    const previous = base ? await decryptCipher(base, ownerKey) : null;
+    const previous = base
+      ? await this.withOwnerKey(base, userKey, (key) => decryptCipher(base, key))
+      : null;
     if (previous && !previous.canEdit) throw new Error('You can’t edit this item');
     const owner = this.checkOwner(base, request.owner);
-    const orgKey = owner.organizationId ? this.vault.orgKeys.get(owner.organizationId) : undefined;
     const moving = Boolean(base && !base.organizationId && owner.organizationId);
     if (
       request.draft.folderId &&
@@ -1895,23 +1913,24 @@ export class VaultService {
       throw new Error('Your organization doesn’t let you replace this key');
     }
     const sshKey = pending ? this.sshKeys.get(pending) : undefined;
-    const targetKey = orgKey ?? ownerKey;
-    const from =
-      base && moving && orgKey && owner.organizationId
-        ? await rehomeCipher(base, userKey, orgKey, owner.organizationId)
-        : base;
-    const body = await encryptDraft(
-      draft,
-      from,
-      previous,
-      {
-        ownerKey: targetKey,
-        userId: account.userId,
-        now: new Date(this.deps.now()),
-        organizationId: owner.organizationId,
-      },
-      { passkey, sshKey },
-    );
+    const body = await this.withOwnerKey(owner, userKey, async (ownerKey) => {
+      const from =
+        base && moving && owner.organizationId
+          ? await rehomeCipher(base, userKey, ownerKey, owner.organizationId)
+          : base;
+      return encryptDraft(
+        draft,
+        from,
+        previous,
+        {
+          ownerKey,
+          userId: account.userId,
+          now: new Date(this.deps.now()),
+          organizationId: owner.organizationId,
+        },
+        { passkey, sshKey },
+      );
+    });
     this.assertKey(userKey);
     const { collectionIds } = owner;
     let saved: CipherResponse;
@@ -2146,11 +2165,13 @@ export class VaultService {
   ) {
     for (let retried = false; ; retried = true) {
       const { raw } = await this.attachmentTarget(id, null);
-      const ownerKey = ownerKeyFor(raw, userKey, this.vault.orgKeys);
-      if (!ownerKey) throw new Error('This item belongs to an organization you can no longer read');
-      const itemKey = await cipherKey(raw, ownerKey);
-      const encryptedName = await encryptString(fileName, itemKey);
-      const file = await encryptFile(plain, itemKey);
+      const { encryptedName, file } = await this.withOwnerKey(raw, userKey, async (ownerKey) => {
+        const itemKey = await cipherKey(raw, ownerKey);
+        return {
+          encryptedName: await encryptString(fileName, itemKey),
+          file: await encryptFile(plain, itemKey),
+        };
+      });
       this.assertKey(userKey);
       if (signal?.aborted) throw new UploadStoppedError();
       try {

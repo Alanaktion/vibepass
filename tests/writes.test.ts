@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createSearchIndex } from '../src/search';
 import type { CodedError } from '../src/shared/errors';
 import { decryptString } from '../src/crypto';
@@ -190,12 +190,13 @@ describe('vault writes', () => {
 describe('organization writes', () => {
   async function orgSetup() {
     const server = fakeServer(fixture);
-    server.sync = (await orgVault({ writable: true })).sync;
+    const { sync, orgKey } = await orgVault({ writable: true });
+    server.sync = sync;
     const vault = new VaultState();
     const search = createSearchIndex();
     const { service, deps } = createTestService(vault, search, server);
     await service.login(LOGIN);
-    return { server, vault, search, service, deps };
+    return { server, vault, search, service, deps, orgKey };
   }
 
   it('offers organizations with collections the user can add to', async () => {
@@ -284,6 +285,32 @@ describe('organization writes', () => {
     // The cache holds the organization copy, so it reads back after a restart too.
     const cached = deps.stored.cache.get(fixture.sync.profile.id)!;
     expect(cached.ciphers.find((c) => c.id === loginId)?.organizationId).toBe(ORG_ID);
+  });
+
+  it('keeps the organization key for a save when a sync replaces it halfway', async () => {
+    const { server, service, vault, orgKey } = await orgSetup();
+    const editable = await service.editable(ORG_CIPHER_ID);
+    editable.draft.login!.password = 'new team secret';
+    const before = vault.orgKeys.get(ORG_ID)!;
+
+    // The website checksum is the first digest of a save, before the password is encrypted.
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+      server.revision += 1;
+      await service.sync();
+      return digest(...args);
+    });
+    await service.saveItem({
+      id: ORG_CIPHER_ID,
+      draft: editable.draft,
+      revisionDate: editable.revisionDate,
+    });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    // The sync did replace and zero the key the save started with.
+    expect(before.every((byte) => byte === 0)).toBe(true);
+    const body = server.writes.at(-1)!.body as { login: { password: string } };
+    expect(await decryptString(body.login.password, orgKey)).toBe('new team secret');
   });
 
   it('changes an organization item’s collections, and never moves it out', async () => {
