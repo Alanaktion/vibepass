@@ -4,12 +4,12 @@
  * layer, holds no secrets (names and usernames only; the password stays in the worker), and only
  * trusted clicks and key presses answer it, so the page can't save or dismiss on the user's behalf.
  */
-import type { LoginTarget, SaveAnswer, SavePrompt } from '../shared/messages';
+import type { LoginTarget, SaveAnswer, SavePrompt, SaveResult } from '../shared/messages';
 import { GUARD_STYLE, hostStyle, PromptGuard } from './prompt-guard';
 
 export interface BannerCallbacks {
-  /** Send the answer to the worker; resolves to a short confirmation to show, or throws. */
-  onAnswer(answer: SaveAnswer): Promise<string>;
+  /** Send the answer to the worker; resolves to what to show next, or throws. */
+  onAnswer(answer: SaveAnswer): Promise<SaveResult>;
 }
 
 export const CARD_STYLE = `
@@ -66,6 +66,9 @@ export function targetLabel({ name, username, sharedWith }: LoginTarget): string
 export function newLoginLabel(destination: string | undefined): string {
   return destination ? `A new login in ${destination}` : 'A new login';
 }
+
+/** Shown when the place a prompt named can't be used anymore, next to the new one. */
+const MOVED_TEXT = 'Not saved yet: the place for new logins changed. Check it, then save again.';
 
 /** How long a confirmation ("Saved") stays before the banner goes away. */
 const CONFIRM_MS = 2500;
@@ -190,6 +193,7 @@ export class SaveBanner {
           ),
         );
       }
+      if (prompt.moved) card.append(this.el('div', 'sub', MOVED_TEXT));
       if (prompt.destination) card.append(this.el('div', 'sub', `Saves to ${prompt.destination}`));
       const label = this.el('label', '', 'Name');
       const name = this.el('input', '');
@@ -275,6 +279,7 @@ export class SaveBanner {
     card.append(
       this.el('div', 'title', `Save “Sign in with ${prompt.providerName}” for ${prompt.host}?`),
     );
+    if (prompt.moved) card.append(this.el('div', 'sub', MOVED_TEXT));
     const NEW = '';
     let target: HTMLSelectElement | null = null;
     if (prompt.items.length > 0) {
@@ -352,7 +357,12 @@ export class SaveBanner {
 
   private async answer(answer: SaveAnswer, status?: HTMLElement): Promise<void> {
     try {
-      const message = await this.callbacks.onAnswer(answer);
+      const result = await this.callbacks.onAnswer(answer);
+      if ('prompt' in result) {
+        if (this.card) this.show(result.prompt);
+        return;
+      }
+      const { message } = result;
       if (!message || !this.card) {
         this.close();
         return;

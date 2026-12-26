@@ -329,13 +329,13 @@ describe('saving a Sign in with login', () => {
         linkedId: 'someone-else',
       }),
     ).rejects.toThrow('can’t be linked');
-    const { message } = await autofill.answer(4, 'https://app.netlify.com/teams', {
+    const result = await autofill.answer(4, 'https://app.netlify.com/teams', {
       action: 'save-provider',
       id: null,
       name: 'Netlify',
       linkedId: githubId,
     });
-    expect(message).toBe('Saved to Vibepass');
+    expect(result).toEqual({ message: 'Saved to Vibepass' });
     const saved = search.matchesFor('https://app.netlify.com/', true)[0]!;
     expect(saved.name).toBe('Netlify');
     expect(vault.summary(saved.id)).toMatchObject({

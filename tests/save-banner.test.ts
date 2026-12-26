@@ -145,12 +145,16 @@ describe('save banner and generator on the page', () => {
     const shared = { id: 's', name: 'Wiki', username: 'al', sharedWith: 'Acme' };
     const own = { id: 'o', name: 'Mine', username: 'al' };
 
-    const banner = new SaveBanner({ onAnswer: () => Promise.resolve('') });
+    const banner = new SaveBanner({ onAnswer: () => Promise.resolve({ message: '' }) });
     banner.show({ kind: 'update', host: 'ex.test', username: 'al', items: [shared] });
     expect(card().textContent).toContain('Shared with Acme. Its members will be able to see');
     banner.show({ kind: 'update', host: 'ex.test', username: 'al', items: [own, shared] });
     expect(card().querySelector('select')?.value).toBe('o');
     expect(card().querySelector('select')?.textContent).toContain('Wiki (al), shared with Acme');
+    // Asked again because the place changed: say so, with the new place.
+    const save = { kind: 'save', host: 'ex.test', username: 'al', suggestedName: 'Ex' } as const;
+    banner.show({ ...save, destination: 'My vault', moved: true });
+    expect(card().textContent).toMatch(/Not saved yet.*Saves to My vault/);
     banner.close();
 
     // With only shared logins, a new one is the default.

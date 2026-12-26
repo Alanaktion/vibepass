@@ -191,11 +191,15 @@ async function handleCreate(
       const credential = await sendMessage('passkey:create', {
         request,
         cipherId: answer.cipherId,
+        owner: options.owner,
       });
       end({ kind: 'create', credential });
       return;
     } catch (error) {
+      // The place for a new login may be what changed, so ask again with the current one.
+      const fresh = await sendMessage('passkey:create-options', query).catch(() => null);
       if (!isCurrent()) return;
+      if (fresh?.state === 'ready') options = fresh;
       const reason = errorText(error);
       queueMicrotask(() => {
         prompt.error(reason);

@@ -179,6 +179,8 @@ async function setup(patch: Partial<Settings> = {}) {
   return { server, vault, service, passkeys, settings };
 }
 
+const MINE = { organizationId: null, collectionIds: [] };
+
 function createRequest(): PasskeyCreateRequest {
   return {
     rp: { id: 'passkeys.vibepass-test.dev', name: 'Example' },
@@ -195,10 +197,10 @@ describe('passkeys in the worker', () => {
   it('signs the actual verification result when the user skips the check', async () => {
     const { passkeys, settings } = await setup();
     const request = { ...createRequest(), userVerification: 'required' };
-    const verified = await passkeys.create(PAGE, request, null);
+    const verified = await passkeys.create(PAGE, request, null, MINE);
     expect(fromBase64Url(verified.authenticatorData)[32]! & 4).toBe(4);
     settings.skipPasskeyVerification = true;
-    const skipped = await passkeys.create(PAGE, request, null);
+    const skipped = await passkeys.create(PAGE, request, null, MINE);
     expect(fromBase64Url(skipped.authenticatorData)[32]! & 4).toBe(0);
   });
 
@@ -210,9 +212,14 @@ describe('passkeys in the worker', () => {
       excludeCredentials: [],
       userName: 'alice@example.com',
     });
-    expect(options).toEqual({ state: 'ready', rpId: 'passkeys.vibepass-test.dev', logins: [] });
+    expect(options).toEqual({
+      state: 'ready',
+      rpId: 'passkeys.vibepass-test.dev',
+      logins: [],
+      owner: MINE,
+    });
 
-    const created = await passkeys.create(PAGE, createRequest(), null);
+    const created = await passkeys.create(PAGE, createRequest(), null, MINE);
     expect(server.writes.at(-1)).toMatchObject({ method: 'POST', path: '/api/ciphers' });
     const saved = vault.items.find((i) => i.name === 'Example');
     expect(saved).toMatchObject({ subtitle: 'alice@example.com', type: CipherType.Login });
@@ -281,7 +288,7 @@ describe('passkeys in the worker', () => {
       userName: 'x',
     });
     expect(options.state === 'ready' && options.logins.map((l) => l.id)).toContain(login.id);
-    await passkeys.create(page, request, login.id);
+    await passkeys.create(page, request, login.id, null);
     const after = await service.passkeyLogin(login.id);
     expect(after.login?.password).toBe(before.login?.password);
     expect(after.login?.passkeys).toHaveLength(1);
@@ -290,7 +297,7 @@ describe('passkeys in the worker', () => {
 
   it('offers nothing to other sites, and hands off when off or locked', async () => {
     const { passkeys, service, settings } = await setup();
-    await passkeys.create(PAGE, createRequest(), null);
+    await passkeys.create(PAGE, createRequest(), null, MINE);
 
     const other = await passkeys.getOptions('https://evil.example.net/', {
       rpId: null,

@@ -26,6 +26,7 @@ import type {
   PageInfo,
   SaveAnswer,
   SavePrompt,
+  SaveResult,
   SubmittedLogin,
 } from '../shared/messages';
 import type { SearchIndex } from '../search';
@@ -34,8 +35,8 @@ import { isInsecureDowngrade, matchItem, MatchQuality, parseUri } from '../vault
 import { newDraft } from '../vault/encrypt';
 import { CipherType } from '../vault/types';
 import type { VaultState } from '../vault/state';
-import type { CipherSummary } from '../vault/types';
-import type { VaultService } from './service';
+import type { CipherSummary, ItemDraft, ItemOwner } from '../vault/types';
+import { NO_SAVE_PLACE, type VaultService } from './service';
 import { isPaymentProvider } from './payment-frames';
 import {
   formatProviderValue,
@@ -655,6 +656,11 @@ export function createAutofill(deps: AutofillDeps) {
     /** The password to save. Lives only in worker memory, for SAVE_PROMPT_MS, while unlocked. */
     password: string;
     prompt: SavePrompt;
+    /**
+     * Where the prompt says a new login goes, so a sync or a vault turned off since can't send it
+     * somewhere else. Null when there was nowhere to put one.
+     */
+    owner: ItemOwner | null;
     at: number;
   }
   const pending = new Map<number, Pending>();
@@ -747,6 +753,7 @@ export function createAutofill(deps: AutofillDeps) {
       username,
       password: secret,
       prompt,
+      owner: deps.service.defaultOwner(),
       at: now(),
     });
     return prompt;
@@ -843,16 +850,42 @@ export function createAutofill(deps: AutofillDeps) {
       username: null,
       password: '',
       prompt,
+      owner: deps.service.defaultOwner(),
       at: now(),
     });
     return prompt;
+  }
+
+  /**
+   * Save a new login where the prompt said. If that fails and new logins now go somewhere else,
+   * ask again with the new place instead of picking it for the user.
+   */
+  async function saveNew(entry: Pending, draft: ItemDraft): Promise<SaveResult> {
+    const { prompt, owner } = entry;
+    if (prompt.kind === 'update') throw new Error('Nothing to save here anymore');
+    try {
+      if (!owner) throw new Error(NO_SAVE_PLACE);
+      await deps.service.saveItem({ id: null, draft, owner });
+      return { message: 'Saved to Vibepass' };
+    } catch (error) {
+      const next = deps.service.defaultOwner();
+      if (!next || JSON.stringify(next) === JSON.stringify(owner)) throw error;
+      entry.owner = next;
+      entry.prompt = {
+        ...prompt,
+        suggestedName: draft.name,
+        destination: deps.service.defaultOwnerLabel() ?? 'My vault',
+        moved: true,
+      };
+      return { prompt: entry.prompt };
+    }
   }
 
   /** Save the answer to a provider banner: onto a login for the site, or as a new login. */
   async function saveProvider(
     entry: Pending,
     reply: Extract<SaveAnswer, { action: 'save-provider' }>,
-  ): Promise<{ message: string }> {
+  ): Promise<SaveResult> {
     const prompt = entry.prompt;
     if (prompt.kind !== 'provider') throw new Error('Nothing to save here anymore');
     const account =
@@ -883,8 +916,7 @@ export function createAutofill(deps: AutofillDeps) {
         linkedId: null,
       },
     ];
-    await deps.service.saveItem({ id: null, draft });
-    return { message: 'Saved to Vibepass' };
+    return saveNew(entry, draft);
   }
 
   /** Whether a page should send submitted logins at all. */
@@ -894,11 +926,7 @@ export function createAutofill(deps: AutofillDeps) {
   }
 
   /** The user answered the banner (a trusted click on the page, checked by the content script). */
-  async function answer(
-    tabId: number,
-    url: string,
-    reply: SaveAnswer,
-  ): Promise<{ message: string }> {
+  async function answer(tabId: number, url: string, reply: SaveAnswer): Promise<SaveResult> {
     const entry = pendingFor(tabId, url);
     if (!entry) throw new Error('Nothing to save here anymore');
     if (reply.action === 'dismiss' || reply.action === 'never') {
@@ -916,10 +944,10 @@ export function createAutofill(deps: AutofillDeps) {
     }
     if (reply.action === 'save-provider') {
       const result = await saveProvider(entry, reply);
-      pending.delete(tabId);
+      if ('message' in result) pending.delete(tabId);
       return result;
     }
-    if (entry.prompt.kind === 'provider') throw new Error('Nothing to save here anymore');
+    if (entry.prompt.kind !== 'save') throw new Error('Nothing to save here anymore');
     const draft = newDraft(CipherType.Login);
     draft.name = reply.name.trim() || entry.prompt.host;
     draft.login = {
@@ -928,9 +956,9 @@ export function createAutofill(deps: AutofillDeps) {
       totp: '',
       uris: [{ uri: entry.origin, match: null }],
     };
-    await deps.service.saveItem({ id: null, draft });
-    pending.delete(tabId);
-    return { message: 'Saved to Vibepass' };
+    const result = await saveNew(entry, draft);
+    if ('message' in result) pending.delete(tabId);
+    return result;
   }
 
   /** What the popup's suggestions go by: the kinds of fields on the page and its frames. */

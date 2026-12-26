@@ -151,7 +151,8 @@ Writes are the sharpest tool: a bug can destroy or expose vault data.
 - **Saving from a page names shared destinations**: the save banner and passkey prompt say which
   logins belong to an organization and where a new one goes, and never default to a shared login
   while there is another choice. A member could plant a login for a site to collect what others
-  save on it.
+  save on it. The save carries the place that was shown, so a sync that changes the default can't
+  redirect it; if that place is gone, the prompt asks again.
 - **SSH keys**: the editor sees only the public key and fingerprint; a generated or imported
   private key waits in worker memory until saved or the vault locks (`src/background/ssh-keys.ts`).
 

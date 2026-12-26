@@ -332,7 +332,7 @@ describe('autofill', () => {
         autofill.answer(7, 'https://evil.test/', { action: 'save', name: 'x' }),
       ).rejects.toThrow('Nothing to save');
       const result = await autofill.answer(7, page, { action: 'save', name: 'Example 2' });
-      expect(result.message).toBe('Saved to Vibepass');
+      expect(result).toEqual({ message: 'Saved to Vibepass' });
       const saved = (await autofill.menu(7, page)) as { items: { id: string; name: string }[] };
       const item = saved.items.find((i) => i.name === 'Example 2')!;
       expect(await service.reveal(item.id, 'login.password')).toBe('second-password');

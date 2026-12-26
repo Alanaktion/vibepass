@@ -24,7 +24,7 @@ import {
   signAssertion,
   type StoredPasskey,
 } from '../vault/passkey';
-import { CipherType } from '../vault/types';
+import { CipherType, type ItemOwner } from '../vault/types';
 import type { VaultState } from '../vault/state';
 import type { VaultService } from './service';
 
@@ -205,6 +205,7 @@ export function createPasskeys(deps: PasskeyDeps) {
       rpId: where.rpId,
       logins: deps.service.loginTargets(matches),
       ...(destination ? { destination } : {}),
+      owner: deps.service.defaultOwner(),
     };
   }
 
@@ -212,6 +213,7 @@ export function createPasskeys(deps: PasskeyDeps) {
     pageUrl: string,
     request: PasskeyCreateRequest,
     cipherId: string | null,
+    owner: ItemOwner | null,
   ): Promise<AttestationJson> {
     const where = site(pageUrl, request.rp.id);
     if (!where) throw new Error('This page can’t use passkeys');
@@ -241,7 +243,7 @@ export function createPasskeys(deps: PasskeyDeps) {
     });
     // Saved before the site hears about it, so a passkey the site knows is always in the vault.
     deps.service.assertKey(key);
-    await deps.service.savePasskey(cipherId, passkey);
+    await deps.service.savePasskey(cipherId, passkey, owner);
     deps.service.assertKey(key);
     return response;
   }

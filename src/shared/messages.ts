@@ -237,6 +237,8 @@ export type SavePrompt =
       suggestedName: string;
       /** Where it will be saved, when that isn't the user's own vault. */
       destination?: string;
+      /** Asked again: the place shown before can't be used, so `destination` is a new one. */
+      moved?: true;
       /** A login for this site exists in a vault this browser profile hides (issue #13). */
       hiddenMatch?: boolean;
     }
@@ -259,6 +261,8 @@ export type SavePrompt =
       items: LoginTarget[];
       /** Where a new login goes, when that isn't the user's own vault. */
       destination?: string;
+      /** Asked again: see the `save` prompt. */
+      moved?: true;
       /** The user's logins for the provider's site, to link; the one just filled first. */
       accounts: { id: string; name: string; username: string | null }[];
     };
@@ -283,6 +287,9 @@ export type SaveAnswer =
   | { action: 'dismiss' }
   /** Don't offer again for this site (until the browser restarts). */
   | { action: 'never' };
+
+/** A short confirmation, or a prompt to ask again with because the destination changed. */
+export type SaveResult = { message: string } | { prompt: SavePrompt };
 
 /** A passkey the user can sign in with. Names and usernames only; the key stays in the worker. */
 export interface PasskeyChoice {
@@ -313,6 +320,8 @@ export type PasskeyCreateOptions =
       logins: LoginTarget[];
       /** Where a new login goes, when that isn't the user's own vault. */
       destination?: string;
+      /** The same place by id, to send back with the save. Null: nowhere to put a new login. */
+      owner: ItemOwner | null;
     };
 
 /** Map of message type -> { request payload, response payload }. */
@@ -471,7 +480,7 @@ export interface MessageMap {
   };
   /** The user clicked a "Sign in with" provider's button on a page (a trusted click). */
   'autofill:provider-click': { request: { provider: string }; response: undefined };
-  'autofill:save-answer': { request: SaveAnswer; response: { message: string } };
+  'autofill:save-answer': { request: SaveAnswer; response: SaveResult };
   /** Suggest a strong password for a new-password field, following the site's rules. */
   'autofill:generate': { request: { rules: string | null }; response: { password: string } };
   /** Whether this page may use Vibepass's passkeys at all (for the page's capability checks). */
@@ -494,9 +503,12 @@ export interface MessageMap {
     };
     response: PasskeyCreateOptions;
   };
-  /** Make and save a passkey the user agreed to; `cipherId` null saves it as a new login. */
+  /**
+   * Make and save a passkey the user agreed to; `cipherId` null saves it as a new login in
+   * `owner`, the place the prompt showed.
+   */
   'passkey:create': {
-    request: { request: PasskeyCreateRequest; cipherId: string | null };
+    request: { request: PasskeyCreateRequest; cipherId: string | null; owner: ItemOwner | null };
     response: AttestationJson;
   };
   'clipboard:copied': { request: undefined; response: undefined };

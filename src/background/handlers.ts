@@ -314,9 +314,9 @@ export function createHandlers(ctx: BackgroundContext): Handlers {
       const { url } = topFrameTab(sender);
       return need(ctx.passkeys, 'Passkeys').createOptions(url, request);
     },
-    'passkey:create': ({ request, cipherId }, sender) => {
+    'passkey:create': ({ request, cipherId, owner }, sender) => {
       const { url } = topFrameTab(sender);
-      return need(ctx.passkeys, 'Passkeys').create(url, request, cipherId);
+      return need(ctx.passkeys, 'Passkeys').create(url, request, cipherId, owner);
     },
 
     'vault:edit': ({ id, ...auth }) => service.editable(id, auth),

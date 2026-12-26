@@ -459,7 +459,7 @@ export function inlineMenu(): InlineMenu {
 // ---- Save and update banner ----
 
 const banner = new SaveBanner({
-  onAnswer: async (answer) => (await sendMessage('autofill:save-answer', answer)).message,
+  onAnswer: (answer) => sendMessage('autofill:save-answer', answer),
 });
 
 /** For tests. */

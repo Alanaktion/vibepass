@@ -135,6 +135,8 @@ import {
   type TrashItem,
 } from '../vault/types';
 
+export const NO_SAVE_PLACE = 'Turn on a vault you can save to in Settings';
+
 /** Re-prompt answers that come with a request: the password, or the popup's session. */
 export interface RepromptAuth {
   masterPassword?: string | undefined;
@@ -1828,7 +1830,7 @@ export class VaultService {
     if (!owner) {
       if (base) return current;
       const fallback = this.defaultOwner();
-      if (!fallback) throw new Error('Turn on a vault you can save to in Settings');
+      if (!fallback) throw new Error(NO_SAVE_PLACE);
       return fallback;
     }
     if (current.organizationId && owner.organizationId !== current.organizationId) {
@@ -2005,9 +2007,13 @@ export class VaultService {
 
   /**
    * Save a new passkey: onto an existing login when `id` is set, else as a new login named for
-   * the site. Needs editing turned on, like every write.
+   * the site in `owner`, the place the user was shown. Needs editing turned on, like every write.
    */
-  async savePasskey(id: string | null, passkey: StoredPasskey): Promise<string> {
+  async savePasskey(
+    id: string | null,
+    passkey: StoredPasskey,
+    owner: ItemOwner | null,
+  ): Promise<string> {
     if (id) {
       const item = await this.decryptItem(id, null);
       if (!item.login) throw new Error('Passkeys can only be saved on logins');
@@ -2019,13 +2025,14 @@ export class VaultService {
         add: passkey,
       });
     }
+    if (!owner) throw new Error(NO_SAVE_PLACE);
     const draft = newDraft(CipherType.Login);
     draft.name = passkey.rpName || passkey.rpId;
     if (draft.login) {
       draft.login.username = passkey.userName ?? '';
       draft.login.uris = [{ uri: `https://${passkey.rpId}`, match: null }];
     }
-    return this.persistItem({ id: null, draft }, 'worker', { add: passkey });
+    return this.persistItem({ id: null, draft, owner }, 'worker', { add: passkey });
   }
 
   /** Store a passkey's new signature counter. */

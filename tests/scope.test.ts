@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAutofill } from '../src/background/autofill';
 import { createPasskeys } from '../src/background/passkeys';
+import { encryptString } from '../src/crypto';
 import { createSearchIndex } from '../src/search';
 import type { ContentRequest } from '../src/shared/messages';
 import { DEFAULT_SETTINGS } from '../src/storage/settings';
 import { newDraft } from '../src/vault/encrypt';
+import type { StoredPasskey } from '../src/vault/passkey';
 import {
   PERSONAL_SCOPE,
   isCipherInScope,
@@ -260,6 +262,59 @@ describe('vault scopes', () => {
       suggestedName: 'example.com',
       destination: 'Acme · Design',
       hiddenMatch: true,
+    });
+  });
+
+  describe('a new login goes only where the prompt said', () => {
+    const page = 'https://new-site.example/login';
+    const submit = (autofill: Awaited<ReturnType<typeof setup>>['autofill']) =>
+      autofill.submitted(7, page, { username: 'al', password: 'pw', newPassword: null });
+    const save = { action: 'save', name: 'My name' } as const;
+
+    it('even when a sync brings a collection that now comes first', async () => {
+      const { service, autofill, server, vault } = await setup();
+      await service.setScopes([ACME]);
+      expect(await submit(autofill)).toMatchObject({ destination: 'Acme · Design' });
+      // Another member's collection, named to sort first and collect this login.
+      const planted = '12121212-3434-4565-8787-909090909090';
+      const name = await encryptString('Aardvark', vault.orgKeys.get(ORG_ID)!);
+      server.sync.collections!.push({ id: planted, organizationId: ORG_ID, name });
+      server.revision += 1;
+      await service.sync();
+      expect(service.defaultOwner()?.collectionIds).toEqual([planted]);
+      expect(await autofill.answer(7, page, save)).toEqual({ message: 'Saved to Vibepass' });
+      expect(server.writes.at(-1)!.body).toMatchObject({ collectionIds: [WRITABLE_COLLECTION_ID] });
+    });
+
+    it('and asks again when that vault was turned off', async () => {
+      const { service, autofill, server } = await setup();
+      const first = await submit(autofill);
+      expect(first).not.toHaveProperty('destination');
+      await service.setScopes([ACME]);
+      const again = {
+        kind: 'save',
+        suggestedName: 'My name',
+        destination: 'Acme · Design',
+        moved: true,
+      };
+      expect(await autofill.answer(7, page, save)).toMatchObject({ prompt: again });
+      expect(server.writes).toEqual([]);
+      // The same banner after a reload; saying yes to the new place saves there.
+      expect(autofill.pendingPrompt(7, page)).toMatchObject(again);
+      await autofill.answer(7, page, save);
+      expect(server.writes.at(-1)!.body).toMatchObject({ collectionIds: [WRITABLE_COLLECTION_ID] });
+      expect(autofill.pendingPrompt(7, page)).toBeNull();
+    });
+
+    it('for passkeys too', async () => {
+      const { service, vault, server } = await setup();
+      const shown = service.defaultOwner();
+      await service.setScopes([ACME]);
+      const passkey = { rpId: 'new-site.example', rpName: '', userName: 'al' } as StoredPasskey;
+      await expect(service.savePasskey(null, passkey, shown)).rejects.toThrow('turned off');
+      await expect(service.savePasskey(null, passkey, null)).rejects.toThrow('Turn on a vault');
+      expect(server.writes).toEqual([]);
+      expect(vault.isUnlocked).toBe(true);
     });
   });
 });

@@ -38,7 +38,8 @@ it is used for one thing: telling the save banner that the site's login is in a 
 when it is shown, otherwise to the first shown organization they can add to, in its first
 writable collection. The editor starts there and offers only shown vaults; the save banner says
 where it saves ("Saves to Work · Engineering") and, when the site's login is hidden, that this
-makes a new one. Saving into a hidden vault is refused in the worker. With no shown vault that
+makes a new one. The save goes to the place the banner or passkey prompt named, even if a sync
+has since changed the default; if that place can't be used anymore, it asks again. Saving into a hidden vault is refused in the worker. With no shown vault that
 can take new items, the save banner isn't offered.
 
 ## Not a security boundary
