@@ -3,7 +3,7 @@
  * Inline menu check: drives the built Chrome extension (dist/chrome) in Chromium against a local
  * Vaultwarden seeded by seed-vault.mjs, with real (trusted) mouse and keyboard input on local
  * pages: a single-page login, a multi-step login (username, then password), a split login in a
- * scrolled and transformed layout, a field with no autocomplete hint, the suggestion-kind
+ * scrolled and transformed layout, a login in a modal dialog (also one in a web component), a field with no autocomplete hint, the suggestion-kind
  * setting, and fill on page load.
  *
  *   node scripts/dev/inline-menu-check.mjs <serverUrl> <email>
@@ -61,6 +61,29 @@ const PAGES = {
       <form><label>Username <input id="u" name="username"></label></form>
       <form><label>Password <input id="p" type="password"></label><button>Go</button></form>
     </div><div style="height:900px"></div>${SEEN}`,
+  // A short modal that clips, is transformed, and closes on a click outside its box.
+  '/modal': `<!doctype html><title>Modal</title>
+    <dialog id="d" style="overflow:hidden;transform:translateX(20px);height:90px">
+      <form onsubmit="return false"><label>Email <input id="u" type="email" autocomplete="username"></label>
+      <label>Password <input id="p" type="password" autocomplete="current-password"></label></form>
+    </dialog>
+    <script>
+      const d = document.getElementById('d');
+      d.addEventListener('click', (e) => {
+        const r = d.getBoundingClientRect();
+        if (e.clientY > r.bottom || e.clientY < r.top) d.close();
+      });
+      d.showModal();
+    </script>${SEEN}`,
+  // The dialog is in a web component's shadow root, with the page's form slotted into it.
+  '/modal-slot': `<!doctype html><title>Slotted modal</title>
+    <x-modal><form onsubmit="return false"><input id="u" type="email" autocomplete="username">
+      <input id="p" type="password" autocomplete="current-password"></form></x-modal>
+    <script>
+      const root = document.querySelector('x-modal').attachShadow({ mode: 'open' });
+      root.innerHTML = '<dialog><slot></slot></dialog>';
+      root.querySelector('dialog').showModal();
+    </script>${SEEN}`,
 };
 const pages = createServer((req, res) => {
   const path = /** @type {keyof typeof PAGES} */ (new URL(req.url ?? '/', 'http://x').pathname);
@@ -195,6 +218,48 @@ try {
     'split login fills both forms',
     split.u === 'alice@example.test' && split.p === 'correct-horse-42',
   );
+
+  // In a modal dialog, where the rest of the page is inert: the mouse still works.
+  for (const path of ['/modal', '/modal-slot']) {
+    await site.goto(`http://127.0.0.1:8090${path}`);
+    await site.click('#p');
+    box = await menuBox(site);
+    await site.mouse.click(box.x + 40, box.y + 56);
+    const filled = await site
+      .waitForFunction(() => /** @type {any} */ (window).seen.p, undefined, { timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    check(`a click picks a login in a modal dialog (${path})`, filled);
+  }
+  // The menu's own search box, picking with Enter, on a plain page and in a dialog.
+  for (const path of ['/login', '/modal', '/modal-slot']) {
+    await site.goto(`http://127.0.0.1:8090${path}`);
+    await site.click('#p');
+    box = await menuBox(site);
+    await site.mouse.click(box.x + 60, box.y + 16);
+    await site.keyboard.type('alice');
+    await site.keyboard.press('ArrowDown');
+    await site.keyboard.press('Enter');
+    await site.waitForTimeout(500);
+    check(
+      `a login found in the search box fills (${path})`,
+      (await seen(site)).p === 'correct-horse-42',
+    );
+  }
+  await site.goto('http://127.0.0.1:8090/modal');
+  await site.click('#p');
+  box = await menuBox(site);
+  await site.mouse.click(box.x + 40, box.y + 56);
+  await site.waitForTimeout(500);
+  check(
+    'using the menu leaves the dialog open',
+    await site.evaluate(() => document.querySelector('dialog')?.open === true),
+  );
+  await site.click('#u');
+  await menuBox(site);
+  await site.evaluate(() => document.querySelector('dialog')?.close());
+  await site.waitForTimeout(200);
+  check('the menu closes with the dialog', (await site.locator('vibepass-menu').count()) === 0);
 
   // Scripted keys from the page do nothing.
   await site.goto('http://127.0.0.1:8090/login');
