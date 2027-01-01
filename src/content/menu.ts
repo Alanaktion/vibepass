@@ -2,7 +2,8 @@
  * The inline menu: a short list of matching logins under a focused login field, or of cards and
  * identities under a payment or address field. It lives in a
  * closed shadow root, so the page can't read or restyle it, and in the top layer (a manual
- * popover) where the browser supports it, so page modals don't cover it. It never holds
+ * popover) where the browser supports it, so page modals don't cover it. For a field in a modal
+ * dialog it is mounted in that dialog, because the rest of the page is inert. It never holds
  * secrets: rows carry names and usernames, and a pick asks the worker to fill.
  *
  * Only trusted input picks a row, and only once the menu has been in plain view for a moment
@@ -175,9 +176,45 @@ function rowLabel(row: MenuRow): { name: string; sub: string | null } {
   return { name: item.name, sub: parts.filter(Boolean).join(' · ') || null };
 }
 
+/**
+ * Where the menu's host goes. A modal dialog makes everything outside it inert, the top layer
+ * included, so a menu elsewhere would show but get no mouse events. Walks the rendered tree, as
+ * the dialog can be in a web component around the field.
+ */
+function mountPoint(anchor: HTMLElement): HTMLElement {
+  let node: Node | null = anchor;
+  while (node) {
+    if (node instanceof HTMLDialogElement && isModal(node)) return node;
+    if (node instanceof ShadowRoot) node = node.host;
+    else node = (node instanceof Element ? node.assignedSlot : null) ?? node.parentNode;
+  }
+  return document.documentElement;
+}
+
+function isModal(dialog: HTMLDialogElement): boolean {
+  try {
+    return dialog.matches(':modal');
+  } catch {
+    return false; // An older browser without :modal.
+  }
+}
+
+/** Events the page's dialog could take for its own: a click outside it, a key, an edit. */
+const CONTAINED_EVENTS = [
+  'pointerdown',
+  'pointerup',
+  'mousedown',
+  'mouseup',
+  'click',
+  'keydown',
+  'keyup',
+  'input',
+];
+
 export class InlineMenu {
   private host: HTMLElement | null = null;
   private guard: PromptGuard | null = null;
+  private dialog: HTMLElement | null = null;
   private list: HTMLElement | null = null;
   private search: HTMLInputElement | null = null;
   private head: HTMLElement | null = null;
@@ -202,11 +239,12 @@ export class InlineMenu {
       this.close();
       return;
     }
-    if (this.anchor !== anchor) this.close();
+    // Also when the page re-rendered the dialog and took the host with it.
+    if (this.anchor !== anchor || !this.host?.isConnected) this.close();
     this.anchor = anchor;
     this.allRows = rows;
     if (rows.some((row) => row.kind === 'item')) this.noun = nounOf(rows);
-    if (!this.host) this.mount();
+    if (!this.host) this.mount(mountPoint(anchor));
     if (this.search) {
       this.search.placeholder = `Search ${this.noun.many}`;
       this.search.setAttribute('aria-label', `Search these ${this.noun.many}`);
@@ -226,14 +264,18 @@ export class InlineMenu {
   }
 
   close(): void {
-    if (this.host) {
+    const host = this.host;
+    // First: removing a focused search box blurs it, and its blur handler closes the menu too.
+    this.host = null;
+    if (host) {
       removeEventListener('scroll', this.schedule, true);
       removeEventListener('resize', this.schedule);
       cancelAnimationFrame(this.frame);
+      this.dialog?.removeEventListener('close', this.onDialogClose);
       this.guard?.stop();
-      this.host.remove();
+      host.remove();
     }
-    this.host = null;
+    this.dialog = null;
     this.guard = null;
     this.list = null;
     this.announcement = null;
@@ -299,7 +341,7 @@ export class InlineMenu {
     return this.rows.filter((r) => r.kind !== 'message');
   }
 
-  private mount(): void {
+  private mount(parent: HTMLElement): void {
     const host = document.createElement('vibepass-menu');
     // Inline !important beats page styles that target the element.
     host.setAttribute(
@@ -403,7 +445,18 @@ export class InlineMenu {
     this.search = search;
     panel.append(head, list);
     root.append(style, panel, status);
-    document.documentElement.append(host);
+    if (parent !== document.documentElement) {
+      // Inside the page's dialog now: its "click outside closes" and key handlers must not react
+      // to the menu. Vibepass's own listeners are in the shadow root and run first.
+      for (const type of CONTAINED_EVENTS) {
+        host.addEventListener(type, (event) => {
+          event.stopPropagation();
+        });
+      }
+      parent.addEventListener('close', this.onDialogClose);
+      this.dialog = parent;
+    }
+    parent.append(host);
     // Older browsers lack the popover API even though the DOM types always declare it.
     const popover = host as Partial<Pick<HTMLElement, 'showPopover'>>;
     try {
@@ -480,6 +533,11 @@ export class InlineMenu {
       index += 1;
     }
   }
+
+  private readonly onDialogClose = (event: Event): void => {
+    // A nested dialog's close doesn't bubble, but a page can dispatch one that does.
+    if (event.target === this.dialog) this.close();
+  };
 
   private readonly schedule = (): void => {
     cancelAnimationFrame(this.frame);

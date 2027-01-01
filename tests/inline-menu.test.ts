@@ -118,6 +118,46 @@ describe('inline menu', () => {
     expect(password.hasAttribute('autocomplete')).toBe(false);
   });
 
+  it('mounts in the modal dialog around the field, and goes when that closes', () => {
+    const menu = new InlineMenu({ onPick: vi.fn() });
+    page('<dialog><input id="in"></dialog><dialog open><input id="plain"></dialog>');
+    const [modal, plain] = Array.from(document.querySelectorAll('dialog')) as [
+      HTMLDialogElement,
+      HTMLDialogElement,
+    ];
+    const isModal = vi.spyOn(modal, 'matches').mockImplementation((s) => s === ':modal');
+    const isPlain = vi.spyOn(plain, 'matches').mockReturnValue(false);
+    const rows = [{ kind: 'item' as const, item: ITEM }];
+
+    menu.open(modal.querySelector('input')!, rows);
+    expect(menuHost()?.parentElement).toBe(modal);
+    const onClick = vi.fn();
+    modal.addEventListener('click', onClick);
+    menuHost()?.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    expect(onClick).not.toHaveBeenCalled();
+    modal.dispatchEvent(new Event('close'));
+    expect(menu.isOpen).toBe(false);
+
+    // A dialog that isn't modal leaves the page usable, so the menu stays out of it.
+    menu.open(plain.querySelector('input')!, rows);
+    expect(menuHost()?.parentElement).toBe(document.documentElement);
+    menu.close();
+    isModal.mockRestore();
+    isPlain.mockRestore();
+  });
+
+  it('mounts again when the page re-rendered the dialog and dropped it', () => {
+    const menu = new InlineMenu({ onPick: vi.fn() });
+    page('<input>');
+    const anchor = document.querySelector('input')!;
+    const rows = [{ kind: 'item' as const, item: ITEM }];
+    menu.open(anchor, rows);
+    menuHost()?.remove();
+    menu.open(anchor, rows);
+    expect(menuHost()).not.toBeNull();
+    menu.close();
+  });
+
   it('searches inside the closed menu and announces the current choice', () => {
     const attach = vi.spyOn(HTMLElement.prototype, 'attachShadow');
     const onPick = vi.fn();

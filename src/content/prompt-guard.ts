@@ -24,6 +24,8 @@ export class PromptGuard {
   private readonly mutations: MutationObserver;
   private readonly visibility: IntersectionObserver | null = null;
   private readonly topLayer: boolean;
+  /** Where Vibepass put the host: the document element, or the modal dialog it is for. */
+  private readonly parent: HTMLElement | null;
   private expected: string;
   private tampered = false;
   /** Null until the browser first says; then what it said last. */
@@ -34,11 +36,12 @@ export class PromptGuard {
   constructor(private readonly host: HTMLElement) {
     this.expected = this.style();
     this.topLayer = this.inTopLayer();
+    this.parent = host.parentElement;
     this.mutations = new MutationObserver(() => {
       if (!this.intact()) this.tampered = true;
     });
     this.mutations.observe(host, { attributes: true, attributeFilter: ['style', 'popover'] });
-    this.mutations.observe(document.documentElement, { childList: true });
+    this.mutations.observe(host.parentNode ?? document.documentElement, { childList: true });
     if (typeof IntersectionObserver === 'undefined') {
       this.visible = true;
       return;
@@ -85,7 +88,8 @@ export class PromptGuard {
     // Page zoom multiplies through every ancestor, so it can shrink the host to a speck.
     const zoom = (this.host as { currentCSSZoom?: number }).currentCSSZoom ?? 1;
     return (
-      this.host.parentElement === document.documentElement &&
+      this.host.isConnected &&
+      this.host.parentElement === this.parent &&
       this.style() === this.expected &&
       this.inTopLayer() === this.topLayer &&
       zoom >= 0.5

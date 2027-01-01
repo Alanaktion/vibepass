@@ -280,7 +280,7 @@ function openFor(input: HTMLInputElement): void {
   void refreshState().then((state) => {
     if (
       deepActiveElement() === input ||
-      (menu.anchor === input && menu.containsFocusTarget(document.activeElement))
+      (menu.anchor === input && menu.containsFocusTarget(deepActiveElement()))
     )
       show(input, state);
   });
