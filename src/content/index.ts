@@ -364,7 +364,17 @@ function onFocusOut(event: FocusEvent): void {
   const input = inputFromEvent(event);
   if (!input) return;
   if (input === filterField) filterField = null;
-  if (input === menu.anchor && !menu.containsFocusTarget(event.relatedTarget)) menu.close();
+  const to = event.relatedTarget;
+  if (input === menu.anchor && !menu.containsFocusTarget(to)) {
+    if (to instanceof Element && to.shadowRoot) {
+      // Into a web component, which may hold the menu (its dialog is in there), but the event
+      // names only the component: look again once the focus has landed.
+      setTimeout(() => {
+        const now = deepActiveElement();
+        if (menu.anchor === input && now !== input && !menu.containsFocusTarget(now)) menu.close();
+      }, 0);
+    } else menu.close();
+  }
   if (suppressed.delete(input)) restoreBrowserAutocomplete(input);
 }
 

@@ -232,7 +232,7 @@ try {
     check(`a click picks a login in a modal dialog (${path})`, filled);
   }
   // The menu's own search box, picking with Enter, on a plain page and in a dialog.
-  for (const path of ['/login', '/modal']) {
+  for (const path of ['/login', '/modal', '/modal-slot']) {
     await site.goto(`http://127.0.0.1:8090${path}`);
     await site.click('#p');
     box = await menuBox(site);
@@ -246,6 +246,11 @@ try {
       (await seen(site)).p === 'correct-horse-42',
     );
   }
+  await site.goto('http://127.0.0.1:8090/modal');
+  await site.click('#p');
+  box = await menuBox(site);
+  await site.mouse.click(box.x + 40, box.y + 56);
+  await site.waitForTimeout(500);
   check(
     'using the menu leaves the dialog open',
     await site.evaluate(() => document.querySelector('dialog')?.open === true),
